@@ -4,6 +4,11 @@ venv/
 env/
 ENV/
 
+# ---------- uv ----------
+# uv.lock 需要提交（锁定依赖版本），仅忽略本地缓存
+.uv-cache/
+uv-cache/
+
 # ---------- Python 缓存与构建产物 ----------
 __pycache__/
 *.py[cod]
