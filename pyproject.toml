@@ -8,6 +8,11 @@ dependencies = [
     "redis>=8.2.0",
 ]
 
-[tool.uv]
-# 本项目是应用而非可分发的库，无需构建后端
-package = false
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# 把根目录的 lips 作为顶层包打包，
+# 这样项目内任意目录、任意脚本都能直接 `import lips`
+packages = ["lips"]
