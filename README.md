@@ -1,7 +1,3 @@
-# demo
-
-使用 [uv](https://docs.astral.sh/uv/) 管理依赖的 Python 项目。
-
 ## 环境
 
 - Python 3.13（见 `.python-version`）
@@ -30,18 +26,51 @@ uv run python test.py
 uv pip list
 ```
 
-## 目录结构
+## 自定义工具包 `lips`
+
+`lips/` 位于项目根目录，已通过 `pyproject.toml` 注册为**可编辑安装的顶层包**，
+项目内任意目录、任意脚本都能直接导入：
+
+```python
+import lips
+from lips.xxx import yyy
+```
+
+**原理**：`[tool.hatch.build.targets.wheel]` 的 `packages = ["lips"]` 让 hatchling
+把 `lips` 打成顶层包，`uv sync` 生成 `_editable_impl_demo.pth`（内容为项目根路径），
+把它加入 `sys.path`。因此修改 `lips` 下的源码**立即生效，无需重新安装**。
+
+**新增模块**：直接在 `lips/` 下建 `.py` 文件即可，例如 `lips/utils.py` → `from lips.utils import ...`。
+若建子包，需在其中放 `__init__.py`。
+
+**注意**：改动 `pyproject.toml` 的打包配置后，需重新执行 `uv sync`。
+
+## 数据库源码
 
 ```
-demo/
-├── b/           # 后端代码
-│   ├── fun/
-│   │   ├── login.py
-│   │   └── register.py
-│   └── run.py
-├── f/           # 前端/其他代码
-├── test.py      # 入口测试脚本
-├── pyproject.toml
-├── uv.lock
-└── .python-version
+CREATE DATABASE `project_two`
+DEFAULT CHARACTER SET utf8mb4
+COLLATE utf8mb4_unicode_ci;
+
+USE `project_two`;
+
+CREATE TABLE `app_user` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `username` VARCHAR(64) NOT NULL,
+    `password` VARCHAR(255) NOT NULL,
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `chat_msg_store` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT NOT NULL,
+    `session_id` VARCHAR(128) NOT NULL,
+    `msg` LONGTEXT NOT NULL,
+    `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_user_session` (`user_id`,`session_id`),
+    CONSTRAINT `fk_chat_user` FOREIGN KEY (`user_id`) REFERENCES `app_user` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
