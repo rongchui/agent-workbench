@@ -1,0 +1,28 @@
+# 默认按文本处理，仓库内统一使用 LF，检出到工作区时由 core.autocrlf 决定
+* text=auto
+
+# 明确的语言类型
+*.py     text diff=python
+*.md     text
+*.txt    text
+*.json   text
+*.yml    text
+*.yaml   text
+*.toml   text
+*.cfg    text
+*.ini    text
+*.sh     text eol=lf
+*.bat    text eol=crlf
+*.ps1    text eol=crlf
+
+# 二进制文件
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.pdf    binary
+*.zip    binary
+*.xlsx   binary
+*.docx   binary
+*.pptx   binary
