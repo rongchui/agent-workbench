@@ -1,52 +1,13 @@
-## 环境
+# 接口文档
 
-- Python 3.13（见 `.python-version`）
-- 包管理器：uv
-- 虚拟环境：`.venv`
+## 一 全局信息
 
-## 常用命令
+### 1. 基础信息
+    - **Base URL**: `http://127.0.0.1:8000/home`
+    - **数据交互格式**: `application/json`(UTF-8)
+    - **鉴权方式**: Bearer Token (在 HTTP Header 的 `Authorization` 字段携带)
 
-```powershell
-# 激活虚拟环境（uv 已在 .venv\Scripts 中，激活后可直接用）
-.\.venv\Scripts\Activate.ps1
-
-# 安装/同步依赖（读取 pyproject.toml + uv.lock）
-uv sync
-
-# 添加依赖
-uv add <package>
-
-# 移除依赖
-uv remove <package>
-
-# 在项目环境中运行脚本
-uv run python test.py
-
-# 查看已安装包
-uv pip list
-```
-
-## 自定义工具包 `lips`
-
-`lips/` 位于项目根目录，已通过 `pyproject.toml` 注册为**可编辑安装的顶层包**，
-项目内任意目录、任意脚本都能直接导入：
-
-```python
-import lips
-from lips.xxx import yyy
-```
-
-**原理**：`[tool.hatch.build.targets.wheel]` 的 `packages = ["lips"]` 让 hatchling
-把 `lips` 打成顶层包，`uv sync` 生成 `_editable_impl_demo.pth`（内容为项目根路径），
-把它加入 `sys.path`。因此修改 `lips` 下的源码**立即生效，无需重新安装**。
-
-**新增模块**：直接在 `lips/` 下建 `.py` 文件即可，例如 `lips/utils.py` → `from lips.utils import ...`。
-若建子包，需在其中放 `__init__.py`。
-
-**注意**：改动 `pyproject.toml` 的打包配置后，需重新执行 `uv sync`。
-
-## 数据库源码
-
+### 2. 数据库源码
 ```
 CREATE DATABASE `project_two`
 DEFAULT CHARACTER SET utf8mb4
@@ -74,3 +35,56 @@ CREATE TABLE `chat_msg_store` (
     CONSTRAINT `fk_chat_user` FOREIGN KEY (`user_id`) REFERENCES `app_user` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
+
+### 3. 状态码解析
+    200 --> 请求成功
+    201 --> 资源创建成功（注册时用户信息写入）
+    400 --> 客户端参数错误（数据约束问题以及比对错误问题）
+    401 --> 未登录或登录凭证过期
+    403 --> 已登录，但未拥有访问权限
+    409 --> 资源冲突问题（注册时用户名被抢注）
+    422 --> 格式校验问题（pydantic拦截）
+    500 --> 服务器自身相关服务断链（数据库服务宕机）
+
+## 二 业务接口信息解析
+
+### 0. 主页面
+    -接口描述: 用户访问进入主页面
+    -请求路径: /home
+    -请求方法: GET
+    -成功响应: 
+        状态码: 200
+        响应体: Fileresponse("f/index.html")
+
+### 1. 注册功能
+    -接口描述: 用户通过合法字段写入用户表
+    -请求路径: /register
+    -请求方法: POST
+    -请求参数: 
+        username: string --> 必填 3~20字符长度 示例: "zhangsan"
+        password: string --> 必填 至少6位字符 示例: "123456"
+    -成功响应:
+        状态码: HTTP 201
+        响应体: {"msg": "注册成功，用户信息已写入"}
+    -失败响应:
+        状态码: HTTP 400/409/500
+        解析: 
+            400: 参数格式错误（422拦截）或数据异常
+            409: 用户名被抢注
+            500: 写入数据库时异常
+
+### 2. 登录功能
+    -接口描述: 用户通过已存在用户信息获取登录凭证
+    -请求路径: /login
+    -请求方法: POST
+    -请求参数: 
+        username: string --> 必填 示例: "zhangsan"
+        password: string --> 必填 示例: "123456"
+    -成功响应:
+        状态码: HTTP 200
+        响应体: {"msg": "登录成功！欢迎{username}"}
+    -失败响应:
+        状态码: HTTP 400/500
+        解析: 
+            400: 用户名或密码错误
+            500: 登录凭证缓存记录时异常
