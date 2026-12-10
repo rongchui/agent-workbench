@@ -1,0 +1,208 @@
+<!--
+  文件：src/components/common/FeedbackModal.vue
+  分块：组件层 / 响应码弹窗
+  职责：展示一次接口响应的状态码、文案、请求上下文与原始响应体。
+  产品硬性要求：所有接口响应都通过它展示，不要用 alert 或页面内联文本替代。
+-->
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { useFeedbackStore } from '@/stores/feedback'
+import BaseButton from '@/components/ui/BaseButton.vue'
+
+const store = useFeedbackStore()
+const confirmRef = ref<InstanceType<typeof BaseButton> | null>(null)
+
+const view = computed(() => store.view)
+const meta = computed(() => store.meta)
+
+const codeText = computed(() => {
+  const status = view.value?.status ?? 0
+  return status === 0 ? 'NO RESPONSE' : String(status)
+})
+
+const rawText = computed(() => {
+  const detail = view.value?.detail
+  if (detail === null || detail === undefined) return '（空响应体）'
+  if (typeof detail === 'string') return detail
+  try {
+    return JSON.stringify(detail, null, 2)
+  } catch {
+    return String(detail)
+  }
+})
+
+const metaText = computed(() => {
+  const parts: string[] = []
+  if (meta.value.method && meta.value.endpoint) {
+    parts.push(`${meta.value.method} ${meta.value.endpoint}`)
+  }
+  if (typeof meta.value.elapsedMs === 'number') parts.push(`${meta.value.elapsedMs} ms`)
+  if (view.value?.status === 0) parts.push('未收到 HTTP 响应')
+  return parts.join('  ·  ')
+})
+
+function close() {
+  store.close()
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') close()
+}
+
+watch(
+  () => store.visible,
+  async (open) => {
+    if (open) {
+      document.addEventListener('keydown', onKeydown)
+      await nextTick()
+      confirmRef.value?.$el?.focus?.()
+    } else {
+      document.removeEventListener('keydown', onKeydown)
+    }
+  },
+)
+</script>
+
+<template>
+  <div
+    v-if="store.visible && view"
+    class="modal"
+    :data-level="view.level"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="feedback-title"
+    @click.self="close"
+  >
+    <div class="modal__dialog">
+      <header class="modal__header">
+        <span class="modal__code">{{ codeText }}</span>
+        <h3 id="feedback-title" class="modal__title">{{ view.title }}</h3>
+        <button type="button" class="modal__close" aria-label="关闭" @click="close">×</button>
+      </header>
+
+      <div class="modal__body">
+        <p class="modal__message">{{ view.message }}</p>
+        <p class="modal__meta">{{ metaText }}</p>
+        <p class="modal__raw-label">原始响应体</p>
+        <pre class="modal__raw">{{ rawText }}</pre>
+      </div>
+
+      <footer class="modal__footer">
+        <BaseButton ref="confirmRef" variant="ghost" size="sm" @click="close">知道了</BaseButton>
+      </footer>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: rgba(17, 24, 39, .45);
+  backdrop-filter: blur(2px);
+  animation: modal-in var(--dur) var(--ease);
+}
+
+.modal__dialog {
+  width: 100%;
+  max-width: 460px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.modal__header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-info-soft);
+}
+
+.modal[data-level="success"] .modal__header { background: var(--c-success-soft); }
+.modal[data-level="warning"] .modal__header { background: var(--c-warning-soft); }
+.modal[data-level="error"] .modal__header { background: var(--c-error-soft); }
+
+.modal__code {
+  flex: none;
+  min-width: 56px;
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--c-info);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.modal[data-level="success"] .modal__code { background: var(--c-success); }
+.modal[data-level="warning"] .modal__code { background: var(--c-warning); }
+.modal[data-level="error"] .modal__code { background: var(--c-error); }
+
+.modal__title { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+
+.modal__close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.modal__close:hover { background: rgba(17, 24, 39, .06); color: var(--c-text); }
+
+.modal__body {
+  padding: var(--sp-4) var(--sp-5);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.modal__message { font-size: 14px; word-break: break-word; }
+
+.modal__meta { font-size: 12px; color: var(--c-text-faint); font-family: var(--font-mono); }
+
+.modal__raw-label { font-size: 12px; font-weight: 600; color: var(--c-text-muted); }
+
+.modal__raw {
+  margin: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--c-border);
+}
+
+@keyframes modal-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+</style>

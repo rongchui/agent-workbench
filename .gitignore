@@ -9,6 +9,10 @@ ENV/
 .uv-cache/
 uv-cache/
 
+# ---------- 前端依赖缓存 ----------
+.npm-cache/
+.pnpm-store/
+
 # ---------- Python 缓存与构建产物 ----------
 __pycache__/
 *.py[cod]

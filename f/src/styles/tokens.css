@@ -1,0 +1,53 @@
+/**
+ * 文件：src/styles/tokens.css
+ * 分块：样式 / 设计令牌
+ * 规则：其他样式文件只允许引用这里的变量，不写死颜色值。
+ */
+:root {
+  --c-brand: #4f46e5;
+  --c-brand-strong: #4338ca;
+  --c-brand-soft: #eef2ff;
+  --c-accent: #06b6d4;
+
+  --c-bg: #f6f7fb;
+  --c-surface: #ffffff;
+  --c-surface-2: #f9fafb;
+  --c-border: #e5e7eb;
+  --c-border-strong: #d1d5db;
+  --c-text: #111827;
+  --c-text-muted: #6b7280;
+  --c-text-faint: #9ca3af;
+
+  --c-success: #059669;
+  --c-success-soft: #ecfdf5;
+  --c-warning: #d97706;
+  --c-warning-soft: #fffbeb;
+  --c-error: #dc2626;
+  --c-error-soft: #fef2f2;
+  --c-info: #2563eb;
+  --c-info-soft: #eff6ff;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+
+  --shadow-card: 0 1px 2px rgba(17, 24, 39, .04), 0 12px 32px rgba(17, 24, 39, .08);
+  --shadow-modal: 0 24px 64px rgba(17, 24, 39, .28);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --ease: cubic-bezier(.22, .61, .36, 1);
+  --dur-fast: 120ms;
+  --dur: 220ms;
+}

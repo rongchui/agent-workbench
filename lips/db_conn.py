@@ -27,7 +27,8 @@ async def lifespan(app: FastAPI):
         minsize=5,
         maxsize=20,
         autocommit=False,
-        charset="utf8mb4"
+        charset="utf8mb4",
+        allow_public_key_retrieval=True
     )
     # 将 pool 绑定到 app.state 上，全局可用
     app.state.db_pool = pool

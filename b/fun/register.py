@@ -24,7 +24,9 @@ async def register(item: User, pool: asyncmy.Pool = Depends(get_db_pool)):
             async with conn.cursor() as cursor:
                 await cursor.execute("SELECT ID FROM app_user WHERE username = %s", (username,))
                 if await cursor.fetchone():
-                    raise HTTPException(status_code=400, detail="用户名已存在")
+                    raise HTTPException(status_code=409, detail="用户名已存在")
+        except  HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"信息查重时数据库连接异常：{e}")
 
