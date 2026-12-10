@@ -5,7 +5,11 @@ description = "Demo project managed by uv"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "asyncmy>=0.3.0",
+    "bcrypt>=5.1.0",
+    "fastapi>=0.165.2",
     "redis>=8.2.0",
+    "uvicorn>=0.56.0",
 ]
 
 [build-system]
