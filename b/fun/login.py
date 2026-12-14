@@ -8,7 +8,7 @@ import redis.asyncio as io_redis
 import asyncmy
 import redis
 
-from lips.db_conn import get_db_pool,get_redis_pool
+from lips.db_conn import get_db_pool, get_redis_pool
 
 
 class User(BaseModel):
@@ -21,7 +21,7 @@ class DbItem(BaseModel):
 
 app = APIRouter()
 
-@app.post("/login", status_code=201)
+@app.post("/login", status_code=200)
 async def login(item: User, pool: asyncmy.Pool = Depends(get_db_pool), r: io_redis.Redis = Depends(get_redis_pool)):
     username = item.username
     password = item.password.encode("utf-8")
@@ -30,9 +30,11 @@ async def login(item: User, pool: asyncmy.Pool = Depends(get_db_pool), r: io_red
         try:
             async with conn.cursor(DictCursor) as cur:
                 await cur.execute("SELECT id, password FROM app_user WHERE username = %s",(username,))
-                db_user: DbItem = await cur.fetchone()
-            if not db_user:
+                row = await cur.fetchone()
+            if not row:
                 raise HTTPException(status_code=400, detail="用户或密码错误")
+            else:
+                db_user = DbItem(id=row["id"], password=row["password"])
             if not bcrypt.checkpw(password, db_user.password.encode("utf-8")):
                 raise HTTPException(status_code=400, detail="用户或密码错误")
         except  HTTPException:
@@ -46,4 +48,4 @@ async def login(item: User, pool: asyncmy.Pool = Depends(get_db_pool), r: io_red
         await r.set(f"auth:token:{token}", user_id, ex=604800)
     except redis.exceptions.RedisError:
         raise HTTPException(status_code=500, detail="登陆失败：系统繁忙未计入登录状态")
-    return {"msg": f"登录成功！欢迎{item.username}"}
+    return {"msg": f"登录成功！欢迎{item.username}", "token": token}

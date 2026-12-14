@@ -7,11 +7,12 @@ from fastapi.staticfiles import StaticFiles
 
 from b.fun.register import app as b_register
 from b.fun.login import app as b_login
-from lips.db_conn import lifespan
+from lips.middleware import lifespan, register_middleware
 
 DIST = pathlib.Path("f/dist")
 
 app = fastapi.FastAPI(lifespan=lifespan)
+register_middleware(app)
 
 app.add_middleware(
     CORSMiddleware,
