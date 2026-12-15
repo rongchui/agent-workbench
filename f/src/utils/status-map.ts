@@ -20,15 +20,18 @@ export const STATUS_MAP: Record<number, StatusMeta> = {
   400: { level: 'warning', title: '客户端参数错误' },
   401: { level: 'warning', title: '未登录或登录凭证过期' },
   403: { level: 'warning', title: '已登录，但未拥有访问权限' },
+  404: { level: 'warning', title: '资源不存在' },
   409: { level: 'warning', title: '资源冲突' },
   422: { level: 'warning', title: '格式校验未通过' },
   500: { level: 'error', title: '服务器内部异常' },
+  503: { level: 'warning', title: '依赖服务暂时不可用' },
 }
 
 /** 字段英文名 -> 中文标签，用于翻译 422 的 loc */
 const FIELD_LABELS: Record<string, string> = {
   username: '用户名',
   password: '密码',
+  message: '消息',
 }
 
 /** 网络异常提示语 */

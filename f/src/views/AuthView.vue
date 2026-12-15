@@ -5,6 +5,7 @@
 -->
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import LoginForm from '@/components/auth/LoginForm.vue'
 import RegisterForm from '@/components/auth/RegisterForm.vue'
 
@@ -23,6 +24,15 @@ function onRegistered(username: string) {
 }
 
 const loginPrefill = ref('')
+
+const router = useRouter()
+const route = useRoute()
+
+/** 登录成功后进入聊天主界面（支持 redirect 参数） */
+function onLoginSuccess(): void {
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/chat'
+  void router.replace(redirect)
+}
 
 const tabs: { key: Tab; label: string }[] = [
   { key: 'login', label: '登录' },
@@ -76,7 +86,7 @@ const tabs: { key: Tab; label: string }[] = [
           </button>
         </div>
 
-        <LoginForm v-show="activeTab === 'login'" :initial-username="loginPrefill" />
+        <LoginForm v-show="activeTab === 'login'" :initial-username="loginPrefill" @success="onLoginSuccess" />
         <RegisterForm v-show="activeTab === 'register'" @success="onRegistered" />
       </div>
     </section>

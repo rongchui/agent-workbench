@@ -16,9 +16,17 @@ export interface FeedbackView {
   detail: unknown
 }
 
-/** 请求上下文，用于弹窗副标题 */
+/** 请求上下文与弹窗行为配置 */
 export interface FeedbackMeta {
   method?: string
   endpoint?: string
   elapsedMs?: number
+  /** 底部主按钮文案，默认「知道了」 */
+  confirmText?: string
+  /** 是否允许点遮罩 / Esc / 关闭按钮关闭；默认 true。结果确认窗口设为 false，只能点主按钮 */
+  dismissible?: boolean
+  /** 是否展示请求上下文和原始响应体，默认 true */
+  showDetails?: boolean
+  /** 点击主按钮后的回调（例如登录成功后跳转） */
+  onConfirm?: () => void
 }

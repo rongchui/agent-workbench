@@ -2,7 +2,9 @@
   文件：src/components/common/FeedbackModal.vue
   分块：组件层 / 响应码弹窗
   职责：展示一次接口响应的状态码、文案、请求上下文与原始响应体。
-  产品硬性要求：所有接口响应都通过它展示，不要用 alert 或页面内联文本替代。
+  产品硬性要求：所有接口响应都通过它展示，不使用 alert / confirm / prompt 等浏览器原生弹窗。
+  认证结果可设为「确定窗口」：dismissible=false、showDetails=false、confirmText="确定"，
+  点击确定后执行调用方注入的 onConfirm。
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
@@ -14,6 +16,9 @@ const confirmRef = ref<InstanceType<typeof BaseButton> | null>(null)
 
 const view = computed(() => store.view)
 const meta = computed(() => store.meta)
+
+const dismissible = computed(() => meta.value.dismissible !== false)
+const showDetails = computed(() => meta.value.showDetails !== false)
 
 const codeText = computed(() => {
   const status = view.value?.status ?? 0
@@ -41,11 +46,20 @@ const metaText = computed(() => {
   return parts.join('  ·  ')
 })
 
-function close() {
+/** 遮罩 / Esc / 右上角 × 关闭；结果确认窗口不允许这样关闭 */
+function close(): void {
+  if (!dismissible.value) return
   store.close()
 }
 
-function onKeydown(event: KeyboardEvent) {
+/** 底部主按钮：先关闭，再执行调用方回调 */
+function confirm(): void {
+  const callback = meta.value.onConfirm
+  store.close()
+  callback?.()
+}
+
+function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') close()
 }
 
@@ -77,18 +91,29 @@ watch(
       <header class="modal__header">
         <span class="modal__code">{{ codeText }}</span>
         <h3 id="feedback-title" class="modal__title">{{ view.title }}</h3>
-        <button type="button" class="modal__close" aria-label="关闭" @click="close">×</button>
+        <button
+          v-if="dismissible"
+          type="button"
+          class="modal__close"
+          aria-label="关闭"
+          @click="close"
+        >×</button>
       </header>
 
       <div class="modal__body">
         <p class="modal__message">{{ view.message }}</p>
-        <p class="modal__meta">{{ metaText }}</p>
-        <p class="modal__raw-label">原始响应体</p>
-        <pre class="modal__raw">{{ rawText }}</pre>
+
+        <template v-if="showDetails">
+          <p class="modal__meta">{{ metaText }}</p>
+          <p class="modal__raw-label">原始响应体</p>
+          <pre class="modal__raw">{{ rawText }}</pre>
+        </template>
       </div>
 
       <footer class="modal__footer">
-        <BaseButton ref="confirmRef" variant="ghost" size="sm" @click="close">知道了</BaseButton>
+        <BaseButton ref="confirmRef" variant="ghost" size="sm" @click="confirm">
+          {{ meta.confirmText || '知道了' }}
+        </BaseButton>
       </footer>
     </div>
   </div>
@@ -173,7 +198,7 @@ watch(
   gap: var(--sp-3);
 }
 
-.modal__message { font-size: 14px; word-break: break-word; }
+.modal__message { font-size: 14px; color: var(--c-text); word-break: break-word; }
 
 .modal__meta { font-size: 12px; color: var(--c-text-faint); font-family: var(--font-mono); }
 

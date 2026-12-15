@@ -18,9 +18,11 @@ export interface ValidationItem {
   ctx?: Record<string, unknown>
 }
 
-/** 注册 / 登录成功响应 */
+/** 注册 / 登录 / 登出等通用消息响应 */
 export interface AuthMessage {
   msg: string
+  /** 仅 /login 返回 */
+  token?: string
 }
 
 /** 请求归一化结果：无论成功失败都返回该结构，永不 throw */

@@ -11,15 +11,16 @@ import type { LoginPayload } from '@/types/auth'
 
 const emit = defineEmits<{ success: [username: string] }>()
 
-const { form, errors, submitting, showPassword, submit } = useAuthForm(
-  register,
-  '/register',
-  (payload: LoginPayload) => {
+const { form, errors, submitting, showPassword, submit } = useAuthForm({
+  submitFn: register,
+  endpoint: '/register',
+  actionLabel: '注册',
+  onSuccess: (payload: LoginPayload) => {
     // 注册成功后清空密码，方便直接切到登录
     form.password = ''
     emit('success', payload.username)
   },
-)
+})
 </script>
 
 <template>
@@ -48,7 +49,7 @@ const { form, errors, submitting, showPassword, submit } = useAuthForm(
     />
 
     <BaseButton type="submit" block :loading="submitting">创建账号</BaseButton>
-    <p class="auth-form__footnote">提交结果与响应码将以弹窗形式展示</p>
+    <p class="auth-form__footnote">注册结果将通过独立确认窗口展示</p>
   </form>
 </template>
 

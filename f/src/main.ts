@@ -16,10 +16,11 @@ const app = createApp(App)
 const pinia = createPinia()
 
 app.use(pinia)
-app.use(router)
 
-// 在 Pinia 就绪后注册 token 读取钩子，避免工具层直接依赖 store
+// 在路由守卫执行前注册 token 读取钩子，避免工具层直接依赖 store
 const auth = useAuthStore(pinia)
 setTokenProvider(() => auth.token || null)
+
+app.use(router)
 
 app.mount('#app')
