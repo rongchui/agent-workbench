@@ -238,6 +238,12 @@ const tabs: { key: Tab; label: string }[] = [
 }
 
 @media (max-width: 760px) {
+  .auth-shell {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: calc(var(--sp-4) + env(safe-area-inset-top)) calc(var(--sp-4) + env(safe-area-inset-right)) calc(var(--sp-4) + env(safe-area-inset-bottom)) calc(var(--sp-4) + env(safe-area-inset-left));
+  }
+
   .auth-card { grid-template-columns: 1fr; max-width: 420px; }
   .auth-brand { display: none; }
   .auth-panel { padding: var(--sp-6) var(--sp-5); }

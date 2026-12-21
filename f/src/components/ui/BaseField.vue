@@ -127,4 +127,9 @@ function onInput(event: Event) {
   line-height: 18px;
   color: var(--c-error);
 }
+
+/* iOS Safari 输入框字号小于 16px 会触发自动放大；桌面端保持原 15px */
+@media (max-width: 860px), (hover: none) and (pointer: coarse) {
+  .field__input { font-size: 16px; }
+}
 </style>

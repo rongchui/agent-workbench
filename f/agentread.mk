@@ -74,7 +74,8 @@ f/
     │       └── FeedbackModal.vue  ← 响应码弹窗
     │
     ├── composables/           ← 组合式函数：复用有状态的逻辑
-    │   └── useAuthForm.ts     ← 登录/注册共用的提交流程
+    │   ├── useAuthForm.ts     ← 登录/注册共用的提交流程
+    │   └── useAppViewport.ts  ← 仅窄屏：把 visualViewport.height 写入 --app-height，避免手机软键盘遮挡输入框
     │
     ├── utils/                 ← 工具层：纯函数，不依赖组件
     │   ├── env.ts             ← 环境变量集中读取（apiBase / chatBase）
@@ -325,7 +326,49 @@ npm run build          # 类型检查 + 产出 f/dist
 
 ---
 
-## 九、已知未做（后续层级的入口）
+## 九、移动端适配（响应式约定）
+
+目标：手机浏览器渲染不崩溃，同时**不改动宽屏 PC 的渲染结果**。所有移动端新增/覆盖规则都放在只对窄屏或触屏生效的媒体查询里；宽屏桌面不会命中。
+
+### 断点
+
+| 断点 | 生效范围 | 变化 |
+|---|---|---|
+| `max-width: 860px` | 聊天主界面、侧边栏、消息、输入框、底部安全区 | 侧边栏改为抽屉（`.sidebar` fixed + `translateX(-100%)`），主区域单列；header/footer 加 `env(safe-area-inset-*)` 内边距；按钮触控尺寸改为 40px；消息气泡改为 84% 宽度并允许长文本/行内代码换行 |
+| `max-width: 760px` | 登录/注册页 | 隐藏品牌区，卡片单列；`auth-shell` 使用 `100dvh` 与安全区内边距 |
+| `max-width: 600px` | 响应弹窗 | 弹窗内边距、最大高度收紧为 `calc(100dvh - 24px)`，内部可滚动 |
+| `(hover: none) and (pointer: coarse)` | 触屏设备（不受宽度限制） | 输入框/文本域 `font-size: 16px`，避免 iOS Safari 聚焦时自动放大页面 |
+
+### 关键实现
+
+- `index.html`：`viewport` 增加 `viewport-fit=cover, interactive-widget=resizes-content`（宽屏桌面无影响）。
+- `src/composables/useAppViewport.ts`：仅在 `max-width: 860px` 时把 `visualViewport.height` 写入根元素 `--app-height`，处理手机软键盘弹起、地址栏收起导致 `100dvh` 与真实可视高度不一致的问题；宽屏桌面会移除该变量，保持原有 `100dvh/100vh` 规则。JS 断点常量 `MOBILE_BREAKPOINT` 须与 CSS 断点保持一致。
+- `ChatView.vue`：移动端 `.chat-view { height: var(--app-height, 100dvh) }`；header/footer 使用 `env(safe-area-inset-*)`；侧边栏抽屉打开时显示遮罩，`ChatSidebar` 的关闭按钮在移动端显示并扩大触控区域。
+- `ChatMessageItem.vue` / `ChatMessageList.vue`：移动端加大气泡可用宽度（84%），对长 URL、行内代码使用 `overflow-wrap: anywhere`；代码块保持内部横向滚动不撑破气泡；消息区/侧边栏滚动加 `overscroll-behavior: contain` 与惯性滚动。
+- `ChatComposer.vue`：移动端输入框 16px（防 iOS 缩放）、发送/停止按钮 40px；手机端提示改为短文案，桌面端原提示保持不变；`enterkeyhint="send"` 改善手机键盘动作。
+- `BaseField.vue`：移动端输入框 16px（防 iOS 缩放），其它桌面样式不变。
+- `FeedbackModal.vue`：弹窗打开时锁定 body 滚动，关闭/卸载时恢复；移动端弹窗高度/内边距收紧。
+- `src/styles/base.css`：移动端专用基础规则（`text-size-adjust`、`overflow-x: hidden`、去除点击高亮、`touch-action: manipulation`），仅窄屏或触屏命中。
+- `AuthView.vue`：≤760px 时卡片单列、使用 `100dvh` 与安全区内边距。
+
+### 验证记录
+
+用无头 Edge（CDP 设备模拟）在 `390×844` 与 `320×568` 视口实测：
+- 登录页、聊天页、侧边栏抽屉、登录失败弹窗均无横向溢出：`document.documentElement.scrollWidth === window.innerWidth`。
+- `--app-height` 在窄屏下分别等于 `844px` / `568px`，随设备视口变化；桌面宽屏时为空（不写入）。
+- 输入框字号在手机视口为 `16px`，宽屏桌面为 `15px / 14.5px`（未变）。
+- 桌面 `1600×900` 回归：`gridTemplateColumns` 仍为 `288px 1312px`，`chat-header__menu` 隐藏、`chat-header__greeting` 显示、桌面提示显示、手机提示隐藏，侧边栏 `transform: none`。
+- 移动端登录失败弹窗：`320×568` 下弹窗宽 296px，完整落在视口内；打开时 `body.style.overflow = 'hidden'`。
+
+后续新增移动端规则时：
+1. 只写在 `@media (max-width: ...)` 或 `@media (hover: none) and (pointer: coarse)` 中，不要修改宽屏默认规则。
+2. 新增 JS 视口相关逻辑时复用 `MOBILE_BREAKPOINT`，不要另写断点数值。
+3. 注意 iOS 输入框字号必须 ≥16px，否则聚焦会触发页面自动缩放。
+4. 在 320px 宽度下检查 `scrollWidth` 与弹窗/抽屉宽度，避免固定像素撑破布局。
+
+---
+
+## 十、已知未做（后续层级的入口）
 
 以下**当前故意不做**，接手时不要误以为是缺陷：
 

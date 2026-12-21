@@ -24,7 +24,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-public.include_router(b_register)
+#public.include_router(b_register)
 public.include_router(b_login)
 
 protected.include_router(b_user)

@@ -5,6 +5,10 @@
 -->
 <script setup lang="ts">
 import FeedbackModal from '@/components/common/FeedbackModal.vue'
+import { useAppViewport } from '@/composables/useAppViewport'
+
+// 仅窄屏设备启用可视视口高度，避免手机软键盘/地址栏遮挡输入框；桌面不生效
+useAppViewport()
 </script>
 
 <template>

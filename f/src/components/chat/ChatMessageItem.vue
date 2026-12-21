@@ -227,6 +227,27 @@ const renderedHtml = computed(() => (isUser.value ? '' : renderMarkdown(props.me
   vertical-align: 1px;
 }
 
+@media (max-width: 860px) {
+  .msg { gap: 8px; }
+
+  .msg__avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .msg__body { max-width: 84%; }
+
+  .msg__bubble {
+    padding: 9px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .msg__bubble :deep(code) { overflow-wrap: anywhere; }
+
+  .msg__meta { font-size: 10.5px; }
+}
+
 @keyframes caret-blink { to { visibility: hidden; } }
 
 @keyframes dot-bounce {

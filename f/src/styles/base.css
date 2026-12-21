@@ -30,3 +30,27 @@ input { font: inherit; color: inherit; }
     transition-duration: .01ms !important;
   }
 }
+
+/*
+ * 移动端专用基础规则（窄屏或触屏设备）。
+ * 桌面宽屏（pointer: fine / hover: hover 且宽度 > 860px）不会命中，PC 渲染保持不变。
+ */
+@media (max-width: 860px), (hover: none) and (pointer: coarse) {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, input, textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, [role="tab"] {
+    touch-action: manipulation;
+  }
+}

@@ -342,6 +342,26 @@ function preview(session: ChatSession): string {
 .sidebar__logout:disabled { cursor: progress; opacity: .6; }
 
 @media (max-width: 860px) {
-  .sidebar__close { display: grid; place-items: center; }
+  .sidebar__brand { padding-top: calc(18px + env(safe-area-inset-top)); }
+
+  .sidebar__close {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+  }
+
+  .sidebar__new { height: 42px; }
+
+  .sessions {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .session { padding: 10px; }
+
+  .sidebar__user { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+
+  .sidebar__logout { height: 40px; }
 }
 </style>

@@ -51,12 +51,20 @@ async def login(request: Request, item: User, pool: asyncmy.Pool = Depends(get_d
             if not bcrypt.checkpw(password, db_user.password.encode("utf-8")):
                 raise HTTPException(status_code=400, detail="用户或密码错误")
 
-            # 登录成功后查询该用户的全部会话历史（当前数据量小，先全量返回）
             async with conn.cursor(DictCursor) as cur:
                 await cur.execute(
-                    "SELECT id, role, msg, created_at FROM chat_msg_store "
-                    "WHERE user_id = %s ORDER BY id ASC",
-                    (db_user.id,),
+                    '''
+                    SELECT id, role, msg, created_at
+                    FROM (
+                    SELECT id, role, msg, created_at
+                    FROM chat_msg_store
+                    WHERE user_id = %s
+                    ORDER BY id DESC
+                    LIMIT %s
+                    ) AS t
+                    ORDER BY id ASC;
+                    ''',
+                    (db_user.id,10)
                 )
                 history_rows = await cur.fetchall()
         except  HTTPException:
@@ -75,7 +83,6 @@ async def login(request: Request, item: User, pool: asyncmy.Pool = Depends(get_d
         raise service_unavailable("登录失败：鉴权服务暂时不可用，请稍后重试")
     history = [
         {
-            "id": row["id"],
             "role": row["role"],
             "msg": row["msg"],
             "created_at": row["created_at"],

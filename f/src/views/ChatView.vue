@@ -334,19 +334,38 @@ function onPick(text: string): void {
 }
 
 @media (max-width: 860px) {
-  .chat-view { grid-template-columns: 1fr; }
+  /* --app-height 由 useAppViewport 仅在窄屏写入，跟随可视视口（含软键盘） */
+  .chat-view {
+    grid-template-columns: 1fr;
+    height: var(--app-height, 100vh);
+    height: var(--app-height, 100dvh);
+  }
 
-  .chat-header { padding: 12px 14px; }
+  .chat-header {
+    padding: calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 12px calc(14px + env(safe-area-inset-left));
+  }
 
-  .chat-header__menu { display: grid; }
+  .chat-header__menu {
+    display: grid;
+    width: 40px;
+    height: 40px;
+  }
 
   .chat-header__greeting { display: none; }
 
   .chat-header__logout-text { display: none; }
 
-  .chat-header__logout { padding: 0 8px; }
+  .chat-header__logout {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
 
-  .chat-footer { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .chat-footer {
+    padding: 10px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
 
   .chat-view__backdrop {
     display: block;

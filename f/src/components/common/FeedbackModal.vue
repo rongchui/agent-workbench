@@ -7,7 +7,7 @@
   点击确定后执行调用方注入的 onConfirm。
 -->
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useFeedbackStore } from '@/stores/feedback'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
@@ -63,18 +63,36 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') close()
 }
 
+let previousBodyOverflow = ''
+
+function lockBodyScroll(locked: boolean): void {
+  if (locked) {
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  } else {
+    document.body.style.overflow = previousBodyOverflow
+  }
+}
+
 watch(
   () => store.visible,
   async (open) => {
     if (open) {
+      lockBodyScroll(true)
       document.addEventListener('keydown', onKeydown)
       await nextTick()
       confirmRef.value?.$el?.focus?.()
     } else {
+      lockBodyScroll(false)
       document.removeEventListener('keydown', onKeydown)
     }
   },
 )
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  lockBodyScroll(false)
+})
 </script>
 
 <template>
@@ -224,6 +242,30 @@ watch(
   justify-content: flex-end;
   padding: var(--sp-3) var(--sp-5) var(--sp-4);
   border-top: 1px solid var(--c-border);
+}
+
+/* 仅手机窄屏调整弹窗尺寸与内边距，桌面端保持原样 */
+@media (max-width: 600px) {
+  .modal { padding: 12px; }
+
+  .modal__dialog {
+    max-width: 100%;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .modal__header { padding: 14px 16px; }
+
+  .modal__body { padding: 14px 16px; }
+
+  .modal__footer { padding: 10px 16px 14px; }
+
+  .modal__code { min-width: 52px; font-size: 14px; }
+
+  .modal__raw {
+    max-height: 180px;
+    font-size: 12px;
+  }
 }
 
 @keyframes modal-in {

@@ -163,7 +163,21 @@ onMounted(scrollToBottom)
 }
 
 @media (max-width: 860px) {
-  .messages { padding: 16px 14px; }
+  .messages {
+    padding: 16px 14px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .welcome {
+    padding: 16px 4px;
+    gap: 12px;
+  }
+
   .welcome__title { font-size: 20px; }
+
+  .welcome__desc { font-size: 13px; }
+
+  .chip { padding: 8px 12px; }
 }
 </style>

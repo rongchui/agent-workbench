@@ -55,6 +55,7 @@ function onKeydown(event: KeyboardEvent): void {
         rows="1"
         placeholder="给主智能体发送消息…"
         aria-label="消息内容"
+        enterkeyhint="send"
         @keydown="onKeydown"
       />
 
@@ -79,7 +80,8 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
     </form>
 
-    <p class="composer__hint">Enter 发送 · Shift + Enter 换行 · 回答由 AI 生成，请仔细甄别</p>
+    <p class="composer__hint composer__hint--desktop">Enter 发送 · Shift + Enter 换行 · 回答由 AI 生成，请仔细甄别</p>
+    <p class="composer__hint composer__hint--mobile">回答由 AI 生成，请仔细甄别</p>
   </div>
 </template>
 
@@ -175,7 +177,37 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--c-text-faint);
 }
 
+/* 手机端只显示简短提示，桌面端保持原提示与渲染不变 */
+.composer__hint--mobile { display: none; }
+
 @media (max-width: 860px) {
-  .composer__hint { font-size: 11px; }
+  .composer {
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border-radius: 14px;
+  }
+
+  .composer__input {
+    max-height: 120px;
+    font-size: 16px;
+  }
+
+  .composer__send,
+  .composer__stop {
+    height: 40px;
+  }
+
+  .composer__send { padding: 0 12px; }
+
+  .composer__hint { margin-top: 6px; }
+
+  .composer__hint--desktop { display: none; }
+
+  .composer__hint--mobile { display: block; }
+}
+
+/* iOS Safari 在输入框字号小于 16px 时会自动放大页面，触屏设备统一用 16px */
+@media (hover: none) and (pointer: coarse) {
+  .composer__input { font-size: 16px; }
 }
 </style>
