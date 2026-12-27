@@ -5,14 +5,15 @@ description = "Demo project managed by uv"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "asyncmy>=0.3.0",
     "bcrypt>=5.1.0",
     "fastapi>=0.165.2",
     "langchain>=1.6.0",
     "langchain-deepseek>=1.2.1",
     "langchain-tavily>=0.2.18",
     "loguru>=0.8.0",
+    "ollama>=0.6.5",
     "orjson>=3.13.0",
+    "psycopg[binary,pool]>=3.3.10",
     "python-dotenv>=1.2.4",
     "redis>=8.2.0",
     "uvicorn>=0.56.0",

@@ -2,10 +2,10 @@ from pydantic import BaseModel, Field
 import uuid
 
 from fastapi import APIRouter,Depends,HTTPException,Request
-from asyncmy.cursors import DictCursor
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 import bcrypt
 import redis.asyncio as io_redis
-import asyncmy
 import redis
 from loguru import logger
 
@@ -35,13 +35,13 @@ router = APIRouter()
         503: {"description": "登录凭证写入失败，鉴权服务暂时不可用"},
     },
 )
-async def login(request: Request, item: User, pool: asyncmy.Pool = Depends(get_db_pool), r: io_redis.Redis = Depends(get_redis_pool)):
+async def login(request: Request, item: User, pool: AsyncConnectionPool = Depends(get_db_pool), r: io_redis.Redis = Depends(get_redis_pool)):
     username = item.username
     password = item.password.encode("utf-8")
 
-    async with pool.acquire() as conn:
+    async with pool.connection() as conn:
         try:
-            async with conn.cursor(DictCursor) as cur:
+            async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("SELECT id, password FROM app_user WHERE username = %s",(username,))
                 row = await cur.fetchone()
             if not row:
@@ -51,7 +51,7 @@ async def login(request: Request, item: User, pool: asyncmy.Pool = Depends(get_d
             if not bcrypt.checkpw(password, db_user.password.encode("utf-8")):
                 raise HTTPException(status_code=400, detail="用户或密码错误")
 
-            async with conn.cursor(DictCursor) as cur:
+            async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     '''
                     SELECT id, role, msg, created_at

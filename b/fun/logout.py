@@ -1,7 +1,7 @@
-import asyncmy
 import redis
 import redis.asyncio as io_redis
-from asyncmy.cursors import DictCursor
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 from fastapi import APIRouter, Depends, HTTPException, Request
 from loguru import logger
 
@@ -24,11 +24,11 @@ AUTH_RESPONSES = {
 async def me(
     request: Request,
     user: AuthUser = Depends(get_current_user),
-    pool: asyncmy.Pool = Depends(get_db_pool),
+    pool: AsyncConnectionPool = Depends(get_db_pool),
 ):
-    async with pool.acquire() as conn:
+    async with pool.connection() as conn:
         try:
-            async with conn.cursor(DictCursor) as cur:
+            async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     "SELECT id, username, created_at FROM app_user WHERE id = %s",
                     (user.user_id,),
