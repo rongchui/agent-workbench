@@ -1,212 +1,499 @@
-# 接口文档
+# Agent Workbench
 
-## 一 全局信息
+一个基于 FastAPI + LangChain + Vue 3 的全栈 AI 对话工作台。
 
-### 1. 基础信息
-    - **Base URL**: `http://127.0.0.1:8000/home`
-    - **数据交互格式**: `application/json`(UTF-8)
-    - **鉴权方式**: Bearer Token (在 HTTP Header 的 `Authorization` 字段携带)
+后端提供用户注册登录、Redis 令牌鉴权、SSE 流式聊天、历史会话分页，以及基于 PostgreSQL + pgvector 的语义记忆检索；前端使用 Vue 3 + TypeScript，提供登录注册、会话列表、流式消息渲染和向上加载历史消息。
 
-### 2. 数据库（PostgreSQL）
+## 功能特性
 
-    环境变量：PG_HOST、PG_PORT、PG_USER、PG_PASSWORD、PG_DB（见 .env.example）
-    用户名使用 CITEXT
+- 用户注册、登录、当前用户查询、单设备/全部设备登出
+- Bearer Token 鉴权，令牌由 Redis 管理，有效期 7 天
+- 主智能体基于 LangChain + DeepSeek，支持工具调用
+- 工具：Tavily 网络搜索、历史记忆检索、当前时间查询
+- SSE 流式输出：`token`、`done`、`app_error`
+- 聊天记录持久化到 PostgreSQL
+- 用户消息和 AI 回答通过本地 Ollama Embedding 模型向量化，写入 pgvector
+- 历史会话分页加载：登录展示最新 10 条，`/load` 每次加载更早的 6 条
+- 最终回答阶段通过 LangChain 中间件移除工具列表，避免向用户暴露内部工具
+- 请求日志、错误日志、X-Request-ID 追踪
+- Windows 下使用 SelectorEventLoop 兼容 psycopg 异步连接
 
+## 技术栈
 
+### 后端
 
-### 3. 状态码解析
+| 技术 | 用途 |
+|---|---|
+| Python >= 3.13 | 运行时 |
+| FastAPI | HTTP API、依赖注入、SSE |
+| Uvicorn | ASGI 服务器 |
+| LangChain / LangGraph | Agent、工具调用、中间件 |
+| LangChain DeepSeek | 对话模型 |
+| LangChain Tavily | 联网搜索工具 |
+| Ollama Python SDK | 调用本地 Embedding 模型 |
+| Qwen3 Embedding 0.6B | 文本向量化，输出 1024 维 |
+| PostgreSQL | 用户和聊天记录存储 |
+| pgvector | `vector(1024)` 类型与相似度查询 |
+| citext | 用户名大小写不敏感唯一约束 |
+| psycopg 3 + psycopg-pool | PostgreSQL 异步连接池 |
+| Redis | 登录令牌和会话索引 |
+| bcrypt | 密码哈希 |
+| loguru | 日志 |
+| python-dotenv | 加载 `.env` |
 
-    非流式接口的错误响应统一为 {"detail": "<错误描述>"} 结构，由 FastAPI 的 HTTPException 体系渲染。
-    流式接口（/main_chat）的 HTTP 200 只表示鉴权和参数校验通过；之后发生的模型或传输错误改为推送 SSE app_error 事件（data 为错误字典），详见第 6 节。
-    服务端内部异常不会回显到 detail 中，仅记录于日志（可按 X-Request-ID 追踪）。
+### 前端
 
-    200 --> 请求成功
-    201 --> 资源创建成功（注册时用户信息写入）
-    400 --> 客户端参数错误
-            登录：用户名或密码错误
-            注册：用户名已被抢注（并发注册时的唯一键冲突）
-    401 --> 未登录或登录凭证失效
-            未携带 Authorization 头 / 令牌格式错误 / 令牌不存在或已过期 / 已登出
-            令牌有效但用户已被删除
-            响应头附带 WWW-Authenticate: Bearer
-    403 --> 已登录，但未拥有访问权限（预留，当前无接口使用）
-    404 --> 资源不存在
-    409 --> 资源冲突（注册时用户名已存在，写前查重命中）
-    422 --> 请求体格式校验失败（pydantic 拦截，如字段缺失、长度不符）
-            响应体为 {"detail": [{"type","loc","msg",...}]}，结构与其它错误不同
-    500 --> 服务器内部错误（数据库连接异常、写入失败、未捕获异常等）
-    503 --> 依赖服务不可用（Redis 断链：鉴权校验、登录写入凭证、登出）
-            此类错误表示服务暂时不可用，客户端应稍后重试，而非跳转登录页
+| 技术 | 用途 |
+|---|---|
+| Vue 3 | 页面框架 |
+| TypeScript | 类型 |
+| Vite | 开发与构建 |
+| Pinia | 登录态、聊天消息、分页状态 |
+| Vue Router | 页面路由 |
+| Axios | 普通 HTTP 请求 |
+| Fetch + ReadableStream | 消费 `/main_chat` 的 SSE 流 |
 
-### 4. 鉴权说明
+## 架构与数据流
 
-    - 需鉴权的接口在 Header 携带：Authorization: Bearer <token>
-    - token 由 /login 返回，有效期 7 天，不做滑动续期
-    - 令牌失效（401）与鉴权服务故障（503）需区分处理：
-      401 应引导用户重新登录，503 应提示稍后重试
+```text
+Vue 3 前端
+  │
+  ├─ POST /login /register /load /main_chat
+  │
+  ▼
+FastAPI
+  ├─ /login /register /logout：鉴权与用户
+  ├─ /main_chat：SSE 流式聊天
+  └─ /load：历史消息分页
+        │
+        ├─ PostgreSQL（应用数据）
+        │     ├─ app_user
+        │     └─ chat_msg_store
+        │
+        ├─ Redis（登录令牌）
+        │
+        └─ LangChain Agent
+              ├─ DeepSeek：对话
+              ├─ Tavily：网络搜索
+              ├─ memory：历史记忆检索
+              └─ get_current_time：当前时间
+                    │
+                    └─ Ollama Qwen3 Embedding → pgvector
+```
 
-## 二 业务接口信息解析
+聊天消息处理流程：
 
-### 0. 主页面
-    -接口描述: 用户访问进入主页面
-    -请求路径: /home
-    -请求方法: GET
-    -成功响应: 
-        状态码: 200
-        响应体: Fileresponse("f/index.html")
+```text
+用户消息
+  → /main_chat
+  → 读取最近 10 条历史作为上下文
+  → 主智能体流式回答
+  → token 事件返回前端
+  → 回答完成后生成 embedding 并写入 chat_msg_store
+  → done 事件结束
+```
 
-### 1. 注册功能
-    -接口描述: 用户通过合法字段写入用户表
-    -请求路径: /register
-    -请求方法: POST
-    -请求参数: 
-        username: string --> 必填 3~20字符长度 示例: "zhangsan"
-        password: string --> 必填 至少6位字符 示例: "123456"
-    -成功响应:
-        状态码: HTTP 201
-        响应体: {"msg": "注册成功，用户信息已写入"}
-    -失败响应:
-        状态码: HTTP 400/409/422/500
-        解析:
-            400: 用户名已被抢注（并发注册时唯一键冲突），响应体 {"detail": "用户名已被抢注，请更换重试"}
-            409: 用户名已存在（写前查重命中），响应体 {"detail": "用户名已存在"}
-            422: 请求体字段校验失败（username 少于 3 位或超过 20 位、password 少于 6 位）
-            500: 查重或写入时数据库异常
+## 环境要求
 
-### 2. 登录功能
-    -接口描述: 用户通过已存在用户信息获取登录凭证，并返回该用户的全部会话历史
-    -请求路径: /login
-    -请求方法: POST
-    -请求参数: 
-        username: string --> 必填 示例: "zhangsan"
-        password: string --> 必填 示例: "123456"
-    -成功响应:
-        状态码: HTTP 200
-        响应体: {
-            "msg": "登录成功！欢迎{username}",
-            "token": "<uuid>",
-            "history": [
-                {"id": 1, "role": "human", "msg": "你好", "created_at": "2024-01-01T00:00:00"},
-                {"id": 2, "role": "ai", "msg": "你好，有什么可以帮你？", "created_at": "2024-01-01T00:00:01"}
-            ]
-        }
-        解析:
-            history: 该用户的全部会话历史，按 id 升序排列；当前数据量小先全量返回，无记录时为空数组 []
-                id: 聊天记录 id
-                role: 消息角色，human 为用户消息，ai 为模型回答
-                msg: 消息内容
-                created_at: 创建时间字符串
-    -失败响应:
-        状态码: HTTP 400/422/500/503
-        解析: 
-            400: 用户名或密码错误（用户不存在与密码错误返回同一提示，避免枚举用户名）
-            422: 请求体字段校验失败
-            500: 查询用户信息或会话历史时数据库异常
-            503: 登录凭证写入 Redis 失败，鉴权服务暂时不可用
+- Python >= 3.13
+- PostgreSQL 17 或更高版本
+  - 需要启用 `citext` 扩展
+  - 需要启用 `vector`（pgvector）扩展
+- Redis
+- Ollama，并准备模型 `qwen3-embedding:0.6b`
+- Node.js + npm（仅前端开发/构建需要）
 
-### 3. 获取当前用户信息
-    -接口描述: 返回当前登录用户的基本信息，用于校验登录状态
-    -请求路径: /me
-    -请求方法: GET
-    -请求参数: 无（需鉴权）
-    -成功响应:
-        状态码: HTTP 200
-        响应体: {"id": 1, "username": "zhangsan", "created_at": "2024-01-01T00:00:00"}
-    -失败响应:
-        状态码: HTTP 401/500/503
-        解析:
-            401: 未携带令牌、令牌无效或已过期、用户已被删除
-            500: 查询用户信息时数据库异常
-            503: 鉴权服务暂时不可用
+## 环境变量
 
-### 4. 登出当前设备
-    -接口描述: 吊销当前请求所携带的令牌
-    -请求路径: /logout
-    -请求方法: POST
-    -请求参数: 无（需鉴权）
-    -成功响应:
-        状态码: HTTP 200
-        响应体: {"msg": "已退出登录"}
-    -失败响应:
-        状态码: HTTP 401/503
-        解析:
-            401: 未携带令牌或令牌无效
-            503: 鉴权服务暂时不可用
+后端读取项目根目录 `.env`，模板见 [.env.example](.env.example)。
 
-### 5. 登出全部设备
-    -接口描述: 吊销该用户在所有设备上的登录凭证（改密、发现异常登录时使用）
-    -请求路径: /logout-all
-    -请求方法: POST
-    -请求参数: 无（需鉴权）
-    -成功响应:
-        状态码: HTTP 200
-        响应体: {"msg": "已退出全部 {n} 个登录会话"}
-    -失败响应:
-        状态码: HTTP 401/503
-        解析:
-            401: 未携带令牌或令牌无效
-            503: 鉴权服务暂时不可用
+### 后端
 
-### 6. 流式聊天
-    -接口描述: 向主智能体发送消息，以 SSE 流式返回回答文本
-    -请求路径: /main_chat
-    -请求方法: POST
-    -请求参数: 
-        message: string --> 必填 非空字符串 示例: "你好"
-        Authorization: string --> 必填 Header 鉴权 示例: "Bearer <token>"
-    -成功响应:
-        状态码: HTTP 200
-        响应头: Content-Type: text/event-stream
-        响应体: SSE 事件流，event 取值:
-            token --> data={"text": "一段回答"}
-            done --> data={} 表示回答正常结束
-            app_error --> data={"code": "错误码", "detail": "错误描述"} 表示回答失败或中途中断，之后不再发送 done
-                错误码:
-                    model_unavailable --> 模型服务暂时不可用
-                    empty_reply --> 模型未返回回答
-                    stream_error --> 回答开始前或传输过程中发生意外异常
-                    storage_error --> 回答已生成但写入聊天记录失败
-        解析:
-            只有收到 done 才算回答完成；收到 app_error 或连接断开且未收到 done 时按中断处理，保留已显示的文字
-    -失败响应:
-        状态码: HTTP 401/422/500/503
-        解析:
-            401: 未携带令牌或令牌无效
-            422: 请求体校验失败（message 缺失或为空字符串）
-            500: 读取聊天历史时数据库异常（开流前）
-            503: 鉴权服务暂时不可用
-        说明: 读取历史成功并开始输出后 HTTP 状态保持 200；模型调用、传输中断、入库失败等错误不改变状态码，统一通过 SSE app_error 事件返回
+| 变量 | 必填 | 默认值/示例 | 说明 |
+|---|---|---|---|
+| `PG_HOST` | 否 | `localhost` | PostgreSQL 地址 |
+| `PG_PORT` | 否 | `5432` | PostgreSQL 端口 |
+| `PG_USER` | 是 | - | PostgreSQL 用户 |
+| `PG_PASSWORD` | 否 | 空 | PostgreSQL 密码 |
+| `PG_DB` | 是 | - | 数据库名 |
+| `REDIS_URL` | 否 | `redis://localhost:6379/0` | Redis 连接地址 |
+| `DEEPSEEK_API_KEY` | 是 | - | DeepSeek API Key |
+| `DEEPSEEK_API_BASE` | 否 | `https://api.deepseek.com/v1` | DeepSeek API 地址 |
+| `DEEPSEEK_MODEL` | 否 | `deepseek-flash` | 主智能体模型 |
+| `TAVILY_API_KEY` | 是 | - | Tavily 搜索 Key |
+| `OLLAMA_BASE_URL` | 否 | `http://127.0.0.1:11434` | 本地 Ollama 地址 |
+| `EMBED_MODEL` | 否 | `qwen3-embedding:0.6b` | Embedding 模型名 |
 
-### 7. 分页加载历史
-    -接口描述: 按倒数偏移分页加载当前用户的更早聊天记录；登录后前端先展示最新 10 条，本接口用于继续向上加载旧消息
-    -请求路径: /load
-    -请求方法: POST
-    -请求参数:
-        start_num: int --> 必填 查询参数（不是请求体） 从最新消息往回数的 1-based 起始位置，示例: 11
-        Authorization: string --> 必填 Header 鉴权 示例: "Bearer <token>"
-        说明: start_num=11 表示从倒数第 11 条开始（跳过最新 10 条），之后每次成功加载由前端自增 6：11 → 17 → 23 → ...
-    -成功响应:
-        状态码: HTTP 200
-        响应体: 聊天记录数组，按 id 降序（最新在前），每页最多 6 条；不足 6 条返回剩余记录，没有更多时返回 []
-        示例: [
-            {
-                "id": 38,
-                "role": "ai",
-                "msg": "历史消息内容",
-                "created_at": "2024-01-01T00:00:00"
-            }
-        ]
-        解析:
-            id: 聊天记录 id
-            role: 消息角色，human 或 ai
-            msg: 消息内容
-            created_at: 创建时间
-            服务端按 user_id 过滤，只能查询当前登录用户自己的历史记录
-            页面以 OFFSET (start_num - 1) LIMIT 6 实现；start_num <= 1 时按 OFFSET 0 处理
-    -失败响应:
-        状态码: HTTP 401/422/500/503
-        解析:
-            401: 未携带令牌或令牌无效
-            422: start_num 缺失、不是整数或请求参数校验失败
-            500: 查询聊天历史时数据库异常
-            503: 鉴权服务暂时不可用
+说明：
+
+- `.env` 已被 `.gitignore` 忽略，不要提交真实密钥。
+- `OLLAMA_BASE_URL`、`EMBED_MODEL` 使用代码内的默认值即可运行；如果要修改，需要保证向量维度仍是 1024，或同步调整数据库列 `embedding vector(1024)`。
+- `TAVILY_API_KEY` 在 `lips/agent_tools.py` 导入时校验，缺失会导致应用启动失败。
+
+### 前端
+
+模板见 [f/.env.example](f/.env.example)。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VITE_API_BASE` | 空 | 接口根地址；留空表示与页面同源 |
+| `VITE_CHAT_API_BASE` | 空 | 聊天服务根地址；留空时回退到 `VITE_API_BASE` |
+| `VITE_PUBLIC_BASE` | `/` | 前端部署子路径 |
+| `VITE_API_PROXY` | 空 | Vite 开发代理目标，例如 `http://127.0.0.1:8000` |
+
+## 快速开始
+
+### 1. 准备数据库
+
+连接 PostgreSQL 后创建数据库并执行：
+
+```sql
+CREATE EXTENSION IF NOT EXISTS citext;
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE app_user (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    username CITEXT NOT NULL UNIQUE,
+    password VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE chat_msg_store (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+    role VARCHAR(20) NOT NULL DEFAULT 'user',
+    msg TEXT NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    embedding vector(1024)
+);
+
+CREATE INDEX idx_user_session ON chat_msg_store (user_id, role);
+CREATE INDEX idx_chat_user_id ON chat_msg_store (user_id, id);
+```
+
+### 2. 启动依赖服务
+
+需要先保证以下服务可用：
+
+- PostgreSQL（已创建上面的库、扩展和表）
+- Redis
+- Ollama，且已安装 `qwen3-embedding:0.6b`
+
+```powershell
+ollama pull qwen3-embedding:0.6b
+ollama serve
+```
+
+### 3. 启动后端
+
+```powershell
+uv sync
+uv run python run.py
+```
+
+默认监听：
+
+```text
+http://127.0.0.1:8000
+```
+
+Windows 下请使用 `python run.py` 或 `uv run python run.py` 启动，不要直接用默认 Uvicorn 命令覆盖事件循环；[run.py](run.py) 已指定 `lips.event_loop:selector_event_loop`。
+
+### 4. 启动前端开发服务器
+
+```powershell
+cd f
+npm install
+npm run dev
+```
+
+开发服务器默认端口 `5173`，接口代理目标通过 `VITE_API_PROXY` 配置。
+
+### 5. 构建前端
+
+```powershell
+cd f
+npm run build
+```
+
+构建产物输出到 `f/dist`，由 FastAPI 作为静态资源托管。
+
+## 目录结构
+
+```text
+.
+├── run.py                         # FastAPI 应用入口、路由注册、静态文件托管、Uvicorn 启动
+├── pyproject.toml                 # 后端依赖与打包配置
+├── uv.lock                        # 后端依赖锁文件
+├── .env.example                   # 后端环境变量模板
+├── b/
+│   └── fun/
+│       ├── register.py            # POST /register 注册
+│       ├── login.py               # POST /login 登录、Redis 令牌、最新 10 条历史
+│       ├── logout.py              # GET /me、POST /logout、POST /logout-all
+│       ├── main_chat.py           # POST /main_chat SSE 流式聊天
+│       └── load.py                # POST /load 历史消息分页
+├── lips/
+│   ├── env.py                     # 加载 .env，提供 require_env
+│   ├── db_conn.py                 # PostgreSQL / Redis 连接池与 FastAPI 生命周期
+│   ├── auth.py                    # Bearer Token 校验、Redis 令牌读写与吊销
+│   ├── routers.py                 # public / protected 路由分组
+│   ├── middleware.py              # lifespan、数据库启动、请求日志、X-Request-ID
+│   ├── logger.py                  # loguru 配置、文件轮转、Uvicorn 日志接管
+│   ├── errors.py                  # 统一 HTTP 错误构造与日志标记
+│   ├── event_loop.py              # Windows SelectorEventLoop 工厂
+│   ├── embedding.py               # Ollama AsyncClient，文本转 1024 维向量
+│   ├── agent_group.py             # DeepSeek 模型、主智能体、摘要智能体
+│   ├── agent_tools.py             # Tavily 搜索、memory 记忆检索、当前时间工具
+│   └── langchain_midware.py       # 最终回答轮次移除工具列表的中间件
+├── f/
+│   ├── package.json               # 前端依赖与 npm scripts
+│   ├── package-lock.json          # 前端依赖锁文件
+│   ├── vite.config.ts             # Vite 配置、API 代理、构建输出
+│   ├── .env.example               # 前端环境变量模板
+│   ├── index.html                 # 前端入口 HTML
+│   ├── src/
+│   │   ├── main.ts                # 应用初始化
+│   │   ├── App.vue                # 根组件
+│   │   ├── api/
+│   │   │   ├── auth.ts            # 登录/注册/登出等接口
+│   │   │   └── chat.ts            # SSE 聊天、历史分页接口
+│   │   ├── stores/
+│   │   │   ├── auth.ts            # 登录态和用户信息
+│   │   │   ├── chat.ts            # 会话列表、消息流、历史分页状态
+│   │   │   └── feedback.ts        # 错误反馈弹窗状态
+│   │   ├── views/
+│   │   │   ├── AuthView.vue       # 登录/注册页面
+│   │   │   ├── ChatView.vue       # 主聊天页面
+│   │   │   └── NotFoundView.vue   # 404 页面
+│   │   ├── components/
+│   │   │   ├── auth/              # 登录表单、注册表单
+│   │   │   ├── chat/              # 消息列表、输入框、侧栏、消息项
+│   │   │   ├── common/            # 通用反馈弹窗
+│   │   │   └── ui/                # 基础按钮、输入框
+│   │   ├── composables/           # 表单、视口等组合逻辑
+│   │   ├── utils/
+│   │   │   ├── http.ts            # Axios 封装
+│   │   │   ├── sse.ts             # SSE 解析器
+│   │   │   ├── chat-history.ts    # 服务端历史消息映射
+│   │   │   ├── markdown.ts        # Markdown 渲染
+│   │   │   ├── status-map.ts      # HTTP 状态码文案映射
+│   │   │   ├── validate.ts        # 表单校验
+│   │   │   └── env.ts             # 前端环境变量统一读取
+│   │   ├── types/                 # API、鉴权、聊天类型定义
+│   │   └── styles/                # 全局样式与设计变量
+│   └── dist/                      # 前端构建产物（由 FastAPI 托管）
+├── logs/                          # 运行日志（git 忽略）
+├── .pg/                           # 本地 PostgreSQL 运行目录（git 忽略）
+└── test.py                        # 本地临时调试脚本
+```
+
+## 后端模块说明
+
+### [run.py](run.py)
+
+- 创建 FastAPI 应用
+- 注册日志/生命周期中间件和 CORS
+- 挂载 `public`、`protected` 两组路由
+- 托管 `f/dist/assets` 和 SPA 回退页面
+- 以 `127.0.0.1:8000` 启动 Uvicorn，并指定 Windows SelectorEventLoop
+
+### [b/fun/login.py](b/fun/login.py)
+
+- 校验用户名和 bcrypt 密码
+- 从 `chat_msg_store` 查询当前用户最新 10 条历史
+- 在 Redis 中写入登录令牌和用户令牌索引
+- 返回 token、用户名和最新历史
+
+### [b/fun/register.py](b/fun/register.py)
+
+- 校验用户名和密码
+- 检查用户名是否已存在
+- 使用 bcrypt 生成密码哈希
+- 写入 `app_user`
+- 处理重复用户名、数据库异常
+
+### [b/fun/logout.py](b/fun/logout.py)
+
+- `/me`：校验 Redis 令牌并返回当前用户信息
+- `/logout`：吊销当前令牌
+- `/logout-all`：吊销当前用户全部登录令牌
+
+### [b/fun/main_chat.py](b/fun/main_chat.py)
+
+- 依赖注入当前用户、PostgreSQL 连接池和最近历史
+- 调用 `main_agent.astream()` 并消费 LangChain 流式事件
+- 向 SSE 客户端发送 `token` 事件
+- 读取工具调用期间产生的回答片段；出现错误时发送 `app_error`
+- 长回答会先交给 `memory_agent1` 压缩
+- 调用 Ollama Embedding 生成向量
+- 将 human / ai 两条记录写入 `chat_msg_store`
+- 正常结束时发送 `done`
+
+### [b/fun/load.py](b/fun/load.py)
+
+- 使用 `start_num` 作为 1-based 起始位置
+- SQL 使用 `OFFSET (start_num - 1) LIMIT 6`
+- 按 `id DESC` 返回更早的历史消息
+- 默认前端从 `start_num=11` 开始，每次增加 6
+
+### [lips/db_conn.py](lips/db_conn.py)
+
+- 创建 PostgreSQL `AsyncConnectionPool`
+- 创建 Redis 连接池
+- 在 FastAPI lifespan 中打开和关闭连接池
+- 通过依赖注入提供 `get_db_pool`、`get_redis_pool`
+
+### [lips/middleware.py](lips/middleware.py)
+
+- 应用生命周期：初始化日志、打开数据库和 Redis 连接池
+- 请求日志：记录方法、路径、状态码、耗时、客户端
+- 支持客户端传入合法的 `X-Request-ID`，否则生成新 ID
+- 对 `/health`、文档路径、静态资源路径做日志降噪
+
+### [lips/auth.py](lips/auth.py)
+
+- `Authorization: Bearer <token>` 解析
+- Redis 令牌查询和用户令牌索引维护
+- 令牌吊销与全部吊销
+- 区分 401（令牌无效）和 503（鉴权依赖故障）
+
+### [lips/agent_group.py](lips/agent_group.py)
+
+- 创建 DeepSeek `ChatDeepSeek`
+- 创建主智能体 `main_agent`
+- 注册工具：`search_tool`、`memory`、`get_current_time`
+- 注册最终轮次移除工具的中间件
+- 创建长文本摘要智能体 `memory_agent1`
+
+### [lips/agent_tools.py](lips/agent_tools.py)
+
+- `search_tool`：Tavily 网络搜索
+- `memory`：从 `chat_msg_store` 检索历史记忆
+  - `organize`：按语义、时间或二者组合检索
+  - `continuous`：以一条原文为中心加载相邻对话
+- `get_current_time`：返回当前时间
+- `memory` 工具从 LangChain 的 `RunnableConfig` 中获取 `user` 和 `pool`，不依赖接口层直接传参
+
+### [lips/langchain_midware.py](lips/langchain_midware.py)
+
+- 检查消息列表最后一条是否为 `ToolMessage`
+- 如果是，说明下一次模型调用是“基于工具结果回答用户”
+- 此时通过 `request.override(tools=[])` 清空工具列表
+- 避免最终回答阶段继续向模型暴露工具清单
+
+### [lips/embedding.py](lips/embedding.py)
+
+- 创建 Ollama `AsyncClient`
+- `embed_text(text)` 调用 `qwen3-embedding:0.6b`
+- 返回 1024 维浮点向量，供 `pgvector` 相似度查询和入库使用
+
+### [lips/event_loop.py](lips/event_loop.py)
+
+- Windows 下返回 `asyncio.SelectorEventLoop`
+- 其他平台返回普通新事件循环
+- 解决 psycopg 异步连接在 Windows 上不能使用 ProactorEventLoop 的问题
+
+### [lips/errors.py](lips/errors.py)
+
+- 统一 500 / 503 错误构造
+- 记录异常日志并标记请求，避免中间件重复记录
+
+### [lips/logger.py](lips/logger.py)
+
+- 配置 loguru 控制台输出
+- 写入 JSON 日志文件并按大小轮转
+- 将标准 `logging` 和 Uvicorn 日志转发到 loguru
+
+## 前端模块说明
+
+- [f/src/api/chat.ts](f/src/api/chat.ts)：定义 `/main_chat`、`/load` 请求；手动读取 `ReadableStream` 解析 SSE；解析 `token`、`done`、`app_error`
+- [f/src/stores/chat.ts](f/src/stores/chat.ts)：维护会话列表、当前会话、流式消息状态、正在发送状态、历史分页 `nextStartNum`
+- [f/src/stores/auth.ts](f/src/stores/auth.ts)：维护 token、当前用户、登录与退出
+- [f/src/utils/sse.ts](f/src/utils/sse.ts)：按 SSE 格式拆分事件和数据
+- [f/src/utils/chat-history.ts](f/src/utils/chat-history.ts)：把后端历史消息映射成前端消息对象
+- [f/src/views/ChatView.vue](f/src/views/ChatView.vue)：主聊天页面，包含会话侧栏、消息列表、输入框
+- [f/src/components/chat/ChatMessageList.vue](f/src/components/chat/ChatMessageList.vue)：渲染消息，滚动到顶部时触发加载更早历史
+- [f/src/components/chat/ChatComposer.vue](f/src/components/chat/ChatComposer.vue)：消息输入和发送
+- [f/src/views/AuthView.vue](f/src/views/AuthView.vue)：登录/注册页面
+- [f/vite.config.ts](f/vite.config.ts)：配置 Vue 插件、`@` 别名、开发代理和构建输出
+
+## 接口概览
+
+所有接口数据格式为 JSON（流式接口为 `text/event-stream`）。需要鉴权的接口在 Header 中携带：
+
+```http
+Authorization: Bearer <token>
+```
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/register` | 否 | 注册用户，成功返回 201 |
+| POST | `/login` | 否 | 登录，返回 token 和最新 10 条历史 |
+| GET | `/me` | 是 | 获取当前用户信息 |
+| POST | `/logout` | 是 | 吊销当前令牌 |
+| POST | `/logout-all` | 是 | 吊销当前用户全部令牌 |
+| POST | `/main_chat` | 是 | SSE 流式聊天 |
+| POST | `/load?start_num=11` | 是 | 分页加载更早聊天记录 |
+
+非 API 路径由 FastAPI 回退到 `f/dist/index.html`，静态资源挂载在 `/assets`。
+
+### `/main_chat` SSE 事件
+
+请求体：
+
+```json
+{
+  "message": "你好"
+}
+```
+
+响应为 SSE 流，事件类型：
+
+```text
+token      data={"text": "一段回答"}
+done       data={}                              正常结束
+app_error  data={"code": "...", "detail": "..."} 失败或中断
+```
+
+`app_error` 错误码：
+
+- `model_unavailable`：模型或 Embedding 服务不可用
+- `empty_reply`：模型未产生回答
+- `stream_error`：流式过程发生未预期异常
+- `storage_error`：回答已生成但聊天记录或向量写入失败
+
+只有收到 `done` 才表示完整结束；收到 `app_error` 或连接断开时按中断处理，前端保留已经显示的文本。
+
+### `/load` 分页
+
+请求：
+
+```http
+POST /load?start_num=11
+Authorization: Bearer <token>
+```
+
+`start_num` 是从最新消息往回的 1-based 起始位置：
+
+- 登录后先展示最新 10 条
+- 首次加载使用 `start_num=11`，相当于 `OFFSET 10`
+- 每次加载 6 条
+- 前端下一次自增到 `17`、`23`、`29`……
+
+响应是聊天记录数组，按 `id` 降序排列（最新在前），每页最多 6 条；没有更多时返回 `[]`。
+
+### 通用错误约定
+
+- 非流式接口错误格式：`{"detail": "错误描述"}`
+- 流式接口鉴权和参数校验失败仍返回 HTTP 401/422/503；开始输出后 HTTP 状态保持 200，业务错误通过 SSE `app_error` 返回
+- 401 表示登录失效，应重新登录
+- 503 表示鉴权依赖（如 Redis）暂时不可用，应提示稍后重试
+- 服务端内部异常不回显细节，通过日志和 `X-Request-ID` 追踪
+
+## 说明
+
+- `.env`、`logs/`、`.pg/`、`.server_ops/` 属于本地环境或运行数据，不作为代码提交。
+- 当前聊天上下文只取最近 10 条用于模型对话；更早历史通过 `/load` 按需分页读取。
+- Embedding 维度默认固定为 1024，修改模型时需要同步处理 `chat_msg_store.embedding` 的列定义和已有向量数据。
+- 测试或部署前请确认 PostgreSQL、Redis、Ollama 服务已启动，且 `.env` 中对应变量已配置。
