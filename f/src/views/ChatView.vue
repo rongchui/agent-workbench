@@ -121,6 +121,11 @@ function onSend(text: string): void {
 function onPick(text: string): void {
   if (!chat.sending) void chat.send(text)
 }
+
+/** 消息列表滚动到顶部/点击按钮时加载更早的服务端历史 */
+function onLoadHistory(): void {
+  if (!chat.loadingHistory) void chat.loadOlderHistory()
+}
 </script>
 
 <template>
@@ -193,7 +198,10 @@ function onPick(text: string): void {
         :username="username"
         :greeting="greeting"
         :pinned="activeSession.pinned"
+        :has-more-history="chat.hasMoreHistory"
+        :loading-history="chat.loadingHistory"
         @pick="onPick"
+        @load-history="onLoadHistory"
       />
 
       <footer class="chat-footer">

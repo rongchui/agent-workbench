@@ -43,7 +43,7 @@ f/
     │
     ├── api/                   ← API 层：接口定义，无界面逻辑
     │   ├── auth.ts            ← /register、/login、/me、/logout、/logout-all
-    │   └── chat.ts            ← /main_chat 流式聊天（fetch + SSE 解析）
+    │   └── chat.ts            ← /main_chat 流式聊天（fetch + SSE 解析）+ /load 分页加载历史
     │
     ├── router/                ← 路由层
     │   └── index.ts           ← 路由表、懒加载、登录守卫、标题设置
@@ -67,7 +67,7 @@ f/
     │   │   └── RegisterForm.vue
     │   ├── chat/              ← 聊天业务组件
     │   │   ├── ChatSidebar.vue      ← 品牌、问候语、会话列表（主会话置顶）、用户信息、退出
-    │   │   ├── ChatMessageList.vue  ← 空状态欢迎语/建议问题、消息列表、自动滚动
+    │   │   ├── ChatMessageList.vue  ← 空状态欢迎语/建议问题、消息列表、自动滚动、向上滑动加载更早消息
     │   │   ├── ChatMessageItem.vue  ← 单条气泡（用户/机器人）、流式光标、错误提示、Markdown
     │   │   └── ChatComposer.vue     ← 多行输入框、Enter 发送、停止按钮
     │   └── common/            ← 全局通用组件
@@ -83,7 +83,7 @@ f/
     │   ├── sse.ts             ← SSE 文本解析器（跨 chunk、三种换行）
     │   ├── markdown.ts        ← 轻量安全 Markdown 渲染（标题/列表/代码/加粗等）
     │   ├── greeting.ts        ← 按时间生成问候语
-    │   ├── chat-history.ts    ← /login 的 history（human/ai）→ ChatMessage 安全映射
+    │   ├── chat-history.ts    ← /login 与 /load 的 history（human/ai）→ ChatMessage 安全映射
     │   ├── status-map.ts      ← 状态码 → 展示文案（唯一转换点）
     │   └── validate.ts        ← 客户端预校验规则
     │
@@ -144,9 +144,11 @@ LoginForm.vue
                            失败: 停留在登录页，可修改后重试
 ```
 
-`data.history` 的元素为 `{id, role, msg, created_at}`：`role` 为 `human`（用户消息）或 `ai`（模型回答），按 `id` 升序、空历史为 `[]`。
-`utils/chat-history.ts` 负责安全映射（human/user → user，ai/assistant → assistant；兼容 ISO 与空格分隔的 `created_at`；非法条目跳过）；
+`data.history` 当前是**最新 10 条**（后端 `LIMIT 10`，按 `id` 升序，空为 `[]`），每条为 `{role, msg, created_at}`（当前后端不返回 `id`；README 文档中的 `id` 字段与后端实际不一致）。
+更早记录不在登录响应里，由消息列表向上滑动时调用 `POST /load?start_num=11/17/23...` 懒加载（见 3.1）。
+`utils/chat-history.ts` 负责安全映射（human/user → user，ai/assistant → assistant；兼容 ISO 与空格分隔的 `created_at`；非法条目跳过；有 `id` 时生成 `history-<id>`，无 `id` 时用时间戳兜底）；
 映射结果**替换**置顶主会话的消息（以服务端为准，避免本地旧缓存与历史重复），随后持久化到 `localStorage`。
+`applyServerHistory` 同时把分页状态重置为 `{ nextStartNum: 11, hasMore: messages.length >= 10 }`。
 
 `RegisterForm.vue` 使用同一套 `useAuthForm`：标题为「注册成功/注册失败」；注册成功后点「确定」才清空密码、切到登录标签并预填用户名。
 所有结果窗口均为自建 `FeedbackModal`（Vue 组件），**不使用 `alert / confirm / prompt` 等浏览器原生弹窗**（项目内已无任何原生弹窗调用）。
@@ -159,7 +161,12 @@ ChatView.vue
   │    └─ 401 → 弹窗 + 清会话 + 回 /auth；其它错误 → 弹窗；200 静默更新
   ├─ chatStore.hydrate(username)          // 从 localStorage 恢复会话（按用户名隔离）
   ├─ ChatSidebar                          // 问候语、置顶主会话、用户信息、退出
-  ├─ ChatMessageList                      // 消息气泡 / 空状态欢迎语 / 自动滚动
+  ├─ ChatMessageList                      // 消息气泡 / 空状态欢迎语 / 自动滚动 / 顶部懒加载
+  │    ├─ 顶部状态条：hasMoreHistory 时显示「向上滑动或点击加载更早消息」（loading 时显示「正在加载更早消息…」）；
+  │    │   否则显示「没有更多消息了」
+  │    ├─ @scroll：仅当用户向上滚动（scrollTop 变小）且 scrollTop <= 48 时 emit('loadHistory')
+  │    │   → ChatView.onLoadHistory → chatStore.loadOlderHistory()
+  │    └─ 顶部插入旧消息时记录 scrollHeight/scrollTop，DOM 更新后补偿 scrollTop，保持当前阅读位置
   └─ ChatComposer @send → chatStore.send(text)
        ├─ 用户消息入列
        ├─ 机器人占位消息（status = streaming）
@@ -190,6 +197,22 @@ HTTP 失败响应为 `401`（未携带/无效令牌）、`422`（message 缺失�
 `utils/sse.ts` 负责按空行切分事件并拼接多行 data；`api/chat.ts` 负责把事件转成回调。
 **聊天成功不走弹窗**（逐 token 弹窗会打断阅读），只有 HTTP 错误/网络异常才走弹窗；`app_error` 与断流在气泡内提示。这是对「所有响应弹窗」约定的唯一例外，已与 UI 形态匹配。
 
+### 3.1 历史分页懒加载（POST /load，README 第 7 节）
+
+- 请求：`POST /load?start_num=<n>`（**`start_num` 是查询参数，不是请求体**），Header `Authorization: Bearer <token>`；无请求体。
+- 首次 `start_num=11`，之后每次**成功**加载由前端 `+6`：`11 → 17 → 23 → …`（失败不自增，可重试）。
+- 成功 200：数组，按 `id` 降序（本页最新在前），每页最多 6 条；不足 6 条返回剩余记录；没有更多返回 `[]`。
+- 失败：401 未登录/令牌失效 → 清会话 + 弹窗 + 跳 `/auth`；422 参数校验；500 数据库异常；503 鉴权服务不可用；统一 `FeedbackModal` 展示状态码（`endpoint: '/load'`）。
+- store 状态：`historyPaging = { nextStartNum, hasMore }`、`loadingHistory`、`hasMoreHistory`（仅主会话可加载）。
+  - 登录后：`nextStartNum=11`，`hasMore = 登录返回条数 >= 10`。
+  - 页面刷新：`paging` 随会话一起持久化到 `localStorage`，`hydrate()` 恢复；旧缓存无 `paging` 时按主会话条数 >=10 推断。
+  - 加载成功：把本页 `mapServerHistory(items).reverse()` 成时间升序后 `unshift` 到主会话最前；用 `id` 与 `role|content|createdAt` 做跨页去重；`nextStartNum = 请求值 + 6`；`hasMore = 本页原始条数 === 6`。
+  - 正常回答 `done` 后后端新增 human/ai 两行，前端同步 `nextStartNum += 2`，保证之后 offset 仍对齐登录时那 10 条之前（不影响无新消息时的 11→17→23 约定）。
+  - 注册/空会话/非主会话不加载；加载中/正在发送/无更多时 store 直接返回。
+- 滚动行为：初始挂载和追加新消息自动滚到底部；向上加载旧消息时顶部插入，用高度差补偿 `scrollTop`，不跳到底部、不丢失阅读位置；滚到顶部后需继续上滑才会触发下一页。
+- 实测（mock SSE/分页服务 + 无头 Edge）：登录显示 10 条 → 向上滑动依次 `start_num=11/17/23/29/35`，条数 10→16→22→28→34→37，最终显示「没有更多消息了」；刷新后 37 条与 `hasMore=false` 从 localStorage 恢复，不再重复请求。
+- **边界备注**：README 写 `start_num=11` 是「跳过最新 10 条」，但后端实际 SQL 是 `OFFSET 11 LIMIT 6`（跳过 11 条），实测会漏掉最新 10 条之后的那 1 条（mock 数据中为 id 28）。前端按文档从 11 开始，若后端改为 `OFFSET start_num - 1` 或约定改为 10→16→22 才无缝；该差异已记录，后续需前后端确认。
+
 ---
 
 ## 四、改需求该动哪里（对照表）
@@ -211,6 +234,7 @@ HTTP 失败响应为 `401`（未携带/无效令牌）、`422`（message 缺失�
 | 改聊天 Markdown 支持范围 | `utils/markdown.ts`（先转义后生成标签，禁止直接拼接未转义内容） |
 | 改置顶逻辑/会话排序 | `stores/chat.ts` 的 `orderedSessions` / `hydrate`（`MAIN_SESSION_ID` 固定置顶） |
 | 改登录历史映射/渲染 | `utils/chat-history.ts`（role、msg、created_at → ChatMessage）+ `stores/chat.ts` 的 `applyServerHistory` + `LoginForm.vue` 的登录成功回调 |
+| 改历史分页/懒加载 | `api/chat.ts` 的 `loadChatHistory`（`POST /load?start_num`）、`stores/chat.ts` 的 `historyPaging` / `loadOlderHistory` / `send` 里的 `+2` 游标修正、`components/chat/ChatMessageList.vue` 的顶部状态条与向上滚动触发、滚动补偿；`vite.config.ts` 的 `API_ROUTES` 加 `/load` |
 | 改配色/圆角/间距 | **只改** `styles/tokens.css`，组件样式不得写死颜色 |
 | 新增全局状态 | `src/stores/` 建文件，用 setup store 写法 |
 | 加请求鉴权/重试/统一错误处理 | `utils/http.ts` 的拦截器（普通请求）；流式请求在 `api/chat.ts` |
@@ -228,7 +252,7 @@ npm run dev            # http://localhost:5173
 ```
 
 - 开发期请求走 **5173 同源**，由 Vite 代理转发到 `VITE_API_PROXY`（默认 `http://127.0.0.1:8000`），**无跨域问题**。
-- 代理路径清单在 `vite.config.ts` 的 `API_ROUTES`：`/login`、`/register`、`/me`、`/logout`、`/logout-all`、`/main_chat`、`/home`。**新增后端接口必须同步**，否则 dev 下会被 SPA 回退吞掉（表现为 404/空响应）。
+- 代理路径清单在 `vite.config.ts` 的 `API_ROUTES`：`/login`、`/register`、`/me`、`/logout`、`/logout-all`、`/main_chat`、`/load`、`/home`。**新增后端接口必须同步**，否则 dev 下会被 SPA 回退吞掉（表现为 404/空响应）。
 - 修改 `vite.config.ts` 或 `.env*` 需重启 dev server。
 
 ### 关于「聊天访问端口」
@@ -265,17 +289,19 @@ npm run build          # 类型检查 + 产出 f/dist
 | 接口 | 约定 | 实测 |
 |---|---|---|
 | `POST /register` | 201 / 400 抢注 / 409 重名 / 422 / 500 | 201、409 正常（重名返回 409 `{"detail":"用户名已存在"}`） |
-| `POST /login` | 200 `{"msg","token","history":[{"id","role","msg","created_at"}]}`（按 id 升序，空为 `[]`）/ 400 / 422 / 500 / 503 | **200 且返回 token 与 history**；连续 3 轮对话后登录实测返回 6 条（human/ai 交替） |
+| `POST /login` | 200 `{"msg","token","history":[{"role","msg","created_at"}]}`（**最新 10 条**，按 id 升序，空为 `[]`；当前后端不含 `id`）/ 400 / 422 / 500 / 503 | **200 且返回 token 与 history**；最新 10 条（human/ai 交替），无 id |
 | `GET /me` | 200 `{"id","username","created_at"}` / 401 / 500 / 503 | 200 正常；无 token 返回 401 |
 | `POST /logout` | 200 `{"msg":"已退出登录"}` / 401 / 503 | 200 正常 |
 | `POST /logout-all` | 200 `{"msg":"已退出全部 {n} 个登录会话"}` / 401 / 503 | 未单独测（前端仅封装 API，未挂 UI） |
 | `POST /main_chat` | 200 SSE：token / done / app_error（`{code, detail}`，含 storage_error）；失败 401/422/500/503 | 200 SSE 正常（实测 token 增量后 done）；无 token 返回 401；正常回答会写入 chat_msg_store，登录可读回 |
+| `POST /load` | query `start_num`（初始 11，每次成功 +6），Header 鉴权，无请求体；200 返回 `[{id, role, msg, created_at}]` 按 id 降序、每页最多 6 条，无更多返回 `[]`；失败 401/422/500/503 | 用 mock 分页服务 + 无头 Edge 验证：`start_num` 依次 11/17/23/29/35，条数 10→16→22→28→34→37，最终「没有更多消息了」；刷新后恢复；另记录后端 `OFFSET 11` 与 README「跳过最新 10 条」存在 1 条偏差 |
 
 ### 状态语义与前端处理
 
 - **401**：令牌无效/过期 → 清本地会话 + 弹窗 + 跳 `/auth`（`/me`、聊天 401 已处理）。
 - **503**：鉴权服务暂时不可用 → 弹窗提示稍后重试，**不跳登录页**、不清会话（`/main_chat` 的模型/入库错误走 SSE `app_error`，不再用 503）。
-- **500**：`/main_chat` 开流前读取聊天历史数据库异常 → 弹窗展示 500 与 detail；`/login` 查询用户或历史失败也会返回 500。
+- **500**：`/main_chat` 开流前读取聊天历史数据库异常 → 弹窗展示 500 与 detail；`/login` 查询用户或历史失败、`/load` 查询历史失败也会返回 500。
+- **`/load` 失败**：非流式请求，统一走 `FeedbackModal`（`POST /load`、状态码、detail）；不推进 `nextStartNum`，`loadingHistory` 复位，可再次上滑/点击重试；401 清会话跳登录页。
 - **422**：pydantic 数组 → `describeValidation()` 翻译成中文（已增加 `message: 消息` 字段标签）。
 - **app_error / 断流**：聊天气泡内保留已显示文字并标注错误；`app_error.code`（含 `storage_error`）显示在错误提示后面的小徽标中，并随消息持久化；若流读到结束都没有 `done`，按 `interrupted` 处理。
 - 聊天成功不弹窗（流式渲染在气泡内），HTTP 错误走弹窗。
@@ -283,11 +309,14 @@ npm run build          # 类型检查 + 产出 f/dist
 
 ### 已知后端/产品约定与缺口
 
-- **后端已持久化聊天记录**：`/main_chat` 读取该用户最近 10 条记录作为模型上下文；完整回答后把 human/ai 两条写入 `chat_msg_store`；`/login` 返回该用户全部历史（按 id 升序）。
-- 前端在登录成功点击「确定」后调用 `chatStore.applyServerHistory()`，用服务端历史**替换置顶主会话**的消息并写入 localStorage；刷新后不重新登录也能显示。
+- **后端已持久化聊天记录**：`/main_chat` 读取该用户最近 10 条记录作为模型上下文；完整回答后把 human/ai 两条写入 `chat_msg_store`；`/login` 返回该用户**最新 10 条**历史（按 id 升序，当前不返回 id），更早历史通过 `POST /load` 分页加载。
+- 前端在登录成功点击「确定」后调用 `chatStore.applyServerHistory()`，用服务端历史**替换置顶主会话**的消息并写入 localStorage（同时重置分页游标）；刷新后不重新登录也能显示，并从 localStorage 恢复 `paging`。
 - 主会话是服务端历史的展示窗口；本地「新建会话」只在浏览器本地保存，后端不区分 `session_id`（所有会话的消息都会进入用户级服务端历史，重新登录后统一出现在主会话）。
 - 实测 `chat_msg_store` 实际列为 `id, user_id, role, msg, created_at`（无 `session_id`），README 的 DDL 尚未同步；history 的 `role` 取值为 `human` / `ai`。
-- 登录历史为**全量返回**，未做分页/懒加载；`storage_error` 表示回答已完整显示但后端入库失败，历史中不会包含该轮。
+- 登录历史当前只返回最新 10 条；更早记录通过 `/load` 懒加载（初始 `start_num=11`，成功一次 +6；实测分页状态随 localStorage 持久化）。
+- **已知接口偏差**：README 称 `start_num=11`「跳过最新 10 条」，但 `b/fun/load.py` 使用 `OFFSET start_num LIMIT 6`，实际跳过 11 条，会在登录 10 条与第一页之间漏掉 1 条；前端按文档发 11/17/23，待后端/文档确认后统一。另 README 登录响应示例含 `id`，实际后端 `/login` 未返回 `id`（前端已兼容）。
+- 发送新回答成功后前端把 `nextStartNum += 2`，避免新入库的 human/ai 使固定 offset 错位导致首页重复；跨标签页/其他设备新增的消息未做游标同步，仅靠 `id` + `role|content|createdAt` 去重兜底。
+- `storage_error` 表示回答已完整显示但后端入库失败，历史中不会包含该轮。
 - 聊天回答中的 Markdown 由前端 `utils/markdown.ts` 轻量渲染；不支持表格、图片、链接等复杂语法。
 - 登录/注册/退出结果使用独立确认窗口（`dismissible=false`、`showDetails=false`、`confirmText="确定"`），只显示状态码、标题和正文，不展示原始响应体（避免把 token 明文展示在界面上）；其它接口的错误弹窗仍展示请求上下文和原始响应体。
 - `FeedbackMeta` 支持 `confirmText`、`dismissible`、`showDetails`、`onConfirm` 四个扩展字段，见 `src/types/feedback.ts`；新增结果确认窗口时复用 `feedbackStore.show(view, meta)` 即可，不要写浏览器原生弹窗。

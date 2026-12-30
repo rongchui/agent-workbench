@@ -25,17 +25,18 @@ export interface MeResponse {
 }
 
 /**
- * /login 返回的单条会话历史。
+ * /login 与 /load 返回的单条会话历史。
  * role: human = 用户消息，ai = 模型回答；msg 为消息内容；created_at 为时间字符串。
+ * /login 当前只返回最新 10 条且不带 id；/load 的每页记录带 id。
  */
 export interface ServerHistoryItem {
-  id: number
+  id?: number
   role: string
   msg: string
   created_at: string
 }
 
-/** POST /login 的成功响应（含该用户的全部会话历史，按 id 升序） */
+/** POST /login 的成功响应（history 为最新 10 条，按 id 升序） */
 export interface LoginResponse {
   msg: string
   token: string

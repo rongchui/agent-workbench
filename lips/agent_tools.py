@@ -159,51 +159,5 @@ async def get_current_time():
     return datetime.now()
 
 #--------------------设定计时器任务-------------------->
-class SetTimerInput(BaseModel):
-    tools_set: Literal["boos直聘"] = Field(description="工作对象域，已接入MCP：boos直聘")
-    description: str = Field(description="任务具体描述")
-    run_at: AwareDatetime = Field(description="脚本激发时间点")
 
-@tool(args_schema=SetTimerInput)
-async def set_timer_task(
-        config: RunnableConfig,
-        tools_set,
-        description: str,
-        run_at: AwareDatetime,
-):
-    """
-    这是设定计时器任务工具，通过描述任务，涉及工具，设置按条件唤醒的脚本
-
-    什么时候使用：
-        用户提出计时器任务帮用户创建，需要用户确认配置信息才可成功
-
-    返回：
-        状态信息，（具体日志需结合其他相关工具查询）
-    """
-    user_correct = interrupt({
-        "任务描述": description,
-        "任务时间": run_at,
-        "作用对象": tools_set,
-    })
-
-    user = config["configurable"]["user"]
-    pool = config["configurable"]["pool"]
-
-    if not user_correct:
-        return {"status": "创建失败", "detail": "用户拒绝了你的请求"}
-
-    else:
-        try:
-            async with pool.connection() as conn:
-                async with conn.cursor() as cursor:
-                    await cursor.execute(
-                        '''
-                        INSERT INTO timer_task (user_id des tools_set run_at) VALUES (%s, %s, %s, %s)
-                        '''
-                    ),(user.user_id, description, tools_set, run_at)
-                    await conn.commit()
-                    return {"status": "创建成功", "detail": "任务创建成功，脚本具体是否被创建需结合状态查询工具获取"}
-        except Exception:
-            await conn.rollback()
-            return {"status": "创建失败", "detail": "你的微服务智能体罢工了，请稍后重试"}
 

@@ -4,20 +4,52 @@
  *
  * 约定：
  *  - 主会话（id=main）永远存在、置顶且排在最前；
- *  - 会话历史保存在 localStorage（按用户名隔离），后端当前不持久化聊天记录；
- *  - 同一时间只允许一个流式回答，停止/切换会话时中止当前流并保留已显示文字。
+ *  - 会话历史保存在 localStorage（按用户名隔离）；
+ *  - 同一时间只允许一个流式回答，停止/切换会话时中止当前流并保留已显示文字；
+ *  - 登录后主会话展示最新 10 条历史，向上滑动时通过 POST /load 每次加载 6 条更早记录。
  */
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { CHAT_ENDPOINT, streamMainChat } from '@/api/chat'
+import { CHAT_ENDPOINT, LOAD_ENDPOINT, loadChatHistory, streamMainChat } from '@/api/chat'
 import { useAuthStore } from '@/stores/auth'
 import { useFeedbackStore } from '@/stores/feedback'
 import { describeResponse } from '@/utils/status-map'
 import { mapServerHistory } from '@/utils/chat-history'
+import type { ServerHistoryItem } from '@/types/auth'
 import type { ChatMessage, ChatSession } from '@/types/chat'
 
 export const MAIN_SESSION_ID = 'main'
 const STORAGE_PREFIX = 'demo.chat.v1:'
+const HISTORY_PAGE_SIZE = 6
+const HISTORY_INITIAL_OFFSET = 11
+const LOGIN_HISTORY_LIMIT = 10
+
+interface HistoryPaging {
+  /** 下一次 /load 的 start_num：初始 11，成功加载后 +6，新回答入库后同步 +2 */
+  nextStartNum: number
+  /** 是否可能还有更早的服务端历史 */
+  hasMore: boolean
+}
+
+/** 用于跨页去重：role + 内容 + 解析后的时间戳 */
+function messageKey(message: ChatMessage): string {
+  return `${message.role}|${message.content}|${message.createdAt}`
+}
+
+function normalizePaging(raw: unknown, fallbackHasMore: boolean): HistoryPaging {
+  if (raw && typeof raw === 'object') {
+    const record = raw as Partial<HistoryPaging>
+    const nextStartNum =
+      typeof record.nextStartNum === 'number' && Number.isFinite(record.nextStartNum)
+        ? Math.max(0, Math.floor(record.nextStartNum))
+        : HISTORY_INITIAL_OFFSET
+    return {
+      nextStartNum,
+      hasMore: typeof record.hasMore === 'boolean' ? record.hasMore : fallbackHasMore,
+    }
+  }
+  return { nextStartNum: HISTORY_INITIAL_OFFSET, hasMore: fallbackHasMore }
+}
 
 function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -80,6 +112,11 @@ export const useChatStore = defineStore('chat', () => {
   const sessions = ref<ChatSession[]>([createMainSession()])
   const activeId = ref<string>(MAIN_SESSION_ID)
   const sending = ref(false)
+  const loadingHistory = ref(false)
+  const historyPaging = ref<HistoryPaging>({
+    nextStartNum: HISTORY_INITIAL_OFFSET,
+    hasMore: false,
+  })
 
   let controller: AbortController | null = null
   let storageKey = ''
@@ -98,10 +135,22 @@ export const useChatStore = defineStore('chat', () => {
 
   const isMainActive = computed(() => activeSession.value?.id === MAIN_SESSION_ID)
 
+  /** 只有主会话对应服务端历史，才显示「加载更早消息」 */
+  const hasMoreHistory = computed(
+    () => activeId.value === MAIN_SESSION_ID && historyPaging.value.hasMore,
+  )
+
   function persist(): void {
     if (!storageKey) return
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ sessions: sessions.value, activeId: activeId.value }))
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          sessions: sessions.value,
+          activeId: activeId.value,
+          paging: historyPaging.value,
+        }),
+      )
     } catch {
       /* 存储不可用时忽略，聊天仍可继续 */
     }
@@ -115,7 +164,7 @@ export const useChatStore = defineStore('chat', () => {
     if (sending.value) abortStream()
 
     storageKey = key
-    let restored: { sessions?: unknown; activeId?: unknown } | null = null
+    let restored: { sessions?: unknown; activeId?: unknown; paging?: unknown } | null = null
     try {
       const raw = localStorage.getItem(key)
       restored = raw ? (JSON.parse(raw) as { sessions?: unknown; activeId?: unknown }) : null
@@ -154,14 +203,19 @@ export const useChatStore = defineStore('chat', () => {
     sessions.value = list
     const wanted = typeof restored?.activeId === 'string' ? restored.activeId : ''
     activeId.value = list.some((s) => s.id === wanted) ? wanted : MAIN_SESSION_ID
+
+    // 恢复分页游标；旧缓存没有 paging 时，按主会话条数推断是否可能还有更早历史
+    const mainCount = main.messages.length
+    historyPaging.value = normalizePaging(restored?.paging, mainCount >= LOGIN_HISTORY_LIMIT)
+    loadingHistory.value = false
   }
 
   /**
    * 登录成功后把 /login 返回的 history 写入置顶主会话并渲染。
    *
-   * 后端返回的是该用户的全部会话历史（按 id 升序，role: human/ai），
-   * 当前后端不区分 session_id，因此以服务端为准替换主会话的消息；
-   * 本地其它会话保持不变（仅主会话与服务端历史同步）。
+   * 当前后端 /login 只返回最新 10 条历史（按 id 升序，role: human/ai，且不返回 id），
+   * 更早记录通过 historyPaging（POST /load）继续向上加载；后端不区分 session_id，
+   * 因此以服务端为准替换主会话的消息，本地其它会话保持不变。
    * rawHistory 不是数组（旧响应未带 history）时不做任何改动。
    */
   function applyServerHistory(username: string, rawHistory: unknown): void {
@@ -182,6 +236,11 @@ export const useChatStore = defineStore('chat', () => {
     main.pinned = true
     main.updatedAt = Date.now()
     activeId.value = MAIN_SESSION_ID
+    historyPaging.value = {
+      nextStartNum: HISTORY_INITIAL_OFFSET,
+      hasMore: messages.length >= LOGIN_HISTORY_LIMIT,
+    }
+    loadingHistory.value = false
     persist()
   }
 
@@ -191,6 +250,8 @@ export const useChatStore = defineStore('chat', () => {
     sessions.value = [createMainSession()]
     activeId.value = MAIN_SESSION_ID
     storageKey = ''
+    loadingHistory.value = false
+    historyPaging.value = { nextStartNum: HISTORY_INITIAL_OFFSET, hasMore: false }
   }
 
   function abortStream(): void {
@@ -330,6 +391,10 @@ export const useChatStore = defineStore('chat', () => {
 
     if (assistant.status === 'streaming') assistant.status = 'done'
 
+    // 正常完成时后端会新增 human/ai 两条记录；把分页游标同步后移 2，
+    // 保证之后 /load 的 offset 仍对齐到登录时那 10 条之前，避免重复。
+    if (result.completed) historyPaging.value.nextStartNum += 2
+
     session.updatedAt = Date.now()
     if (controller === ctrl) {
       controller = null
@@ -339,10 +404,70 @@ export const useChatStore = defineStore('chat', () => {
     return result
   }
 
+  /**
+   * 向上加载更早的历史消息（POST /load?start_num=...）。
+   * 首次 start_num=11，之后每次成功 +6；响应按 id 降序，前端反转后拼接到最前面。
+   * 只有主会话可加载；失败时弹窗展示状态码，游标不前移；401 清理登录态。
+   */
+  async function loadOlderHistory() {
+    if (loadingHistory.value || sending.value || !auth.token) return null
+    if (activeId.value !== MAIN_SESSION_ID) return null
+    if (!historyPaging.value.hasMore) return null
+
+    const session = sessions.value.find((s) => s.id === MAIN_SESSION_ID)
+    if (!session) return null
+
+    const startNum = historyPaging.value.nextStartNum
+    loadingHistory.value = true
+
+    const result = await loadChatHistory(startNum)
+    loadingHistory.value = false
+
+    if (!result.ok) {
+      const view = describeResponse(result.status, result.data, result.networkCode)
+      feedback.show(view, {
+        method: 'POST',
+        endpoint: LOAD_ENDPOINT,
+        elapsedMs: result.elapsedMs,
+      })
+      if (result.status === 401) auth.clearSession()
+      return result
+    }
+
+    // 请求期间可能退出登录/切换用户：原 session 已不在当前列表中则不再写入
+    if (!sessions.value.includes(session)) return result
+
+    const rawItems: ServerHistoryItem[] = Array.isArray(result.data) ? result.data : []
+    // 后端按 id 降序返回本页（最新在前），反转成时间升序后再插到现有消息前面
+    const older = mapServerHistory(rawItems).reverse()
+
+    const existingIds = new Set(session.messages.map((m) => m.id))
+    const existingKeys = new Set(session.messages.map(messageKey))
+    const uniqueOlder = older.filter(
+      (m) => !existingIds.has(m.id) && !existingKeys.has(messageKey(m)),
+    )
+
+    if (uniqueOlder.length) {
+      session.messages.unshift(...uniqueOlder)
+      session.updatedAt = Date.now()
+    }
+
+    historyPaging.value = {
+      nextStartNum: startNum + HISTORY_PAGE_SIZE,
+      // 不足 6 条说明已到最早；恰好 6 条时保留 hasMore，下次可能返回 []
+      hasMore: rawItems.length === HISTORY_PAGE_SIZE,
+    }
+    persist()
+    return result
+  }
+
   return {
     sessions,
     activeId,
     sending,
+    loadingHistory,
+    historyPaging,
+    hasMoreHistory,
     orderedSessions,
     activeSession,
     isMainActive,
@@ -353,5 +478,6 @@ export const useChatStore = defineStore('chat', () => {
     selectSession,
     send,
     stop,
+    loadOlderHistory,
   }
 })

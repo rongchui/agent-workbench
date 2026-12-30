@@ -9,6 +9,7 @@ from b.fun.login import router as b_login
 from b.fun.register import router as b_register
 from b.fun.logout import router as b_user
 from b.fun.main_chat import router as b_chat
+from b.fun.load import router as b_load
 from lips.middleware import lifespan, register_middleware
 from lips.routers import protected, public
 
@@ -24,11 +25,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-#public.include_router(b_register)
+public.include_router(b_register)
 public.include_router(b_login)
 
 protected.include_router(b_user)
 protected.include_router(b_chat)
+protected.include_router(b_load)
 
 app.include_router(public)
 app.include_router(protected)

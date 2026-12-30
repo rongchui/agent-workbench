@@ -11,7 +11,7 @@ import vue from '@vitejs/plugin-vue'
  *   开发期把已知接口路径转发到 VITE_API_PROXY，其余交给前端路由。
  *   新增后端接口时，把路径加到 API_ROUTES 里。
  */
-const API_ROUTES = ['/login', '/register', '/me', '/logout', '/logout-all', '/main_chat', '/home']
+const API_ROUTES = ['/login', '/register', '/me', '/logout', '/logout-all', '/main_chat', '/load', '/home']
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')

@@ -16,11 +16,14 @@
  * 将来聊天服务独立部署到新端口时只改环境变量。
  */
 import { env } from '@/utils/env'
+import { request } from '@/utils/http'
 import { createSseParser, type SseEvent } from '@/utils/sse'
 import type { NetworkCode } from '@/types/api'
+import type { ServerHistoryItem } from '@/types/auth'
 import type { ChatAppErrorPayload, ChatTokenPayload } from '@/types/chat'
 
 export const CHAT_ENDPOINT = '/main_chat'
+export const LOAD_ENDPOINT = '/load'
 
 export interface ChatStreamOptions {
   signal?: AbortSignal
@@ -47,6 +50,20 @@ export interface ChatStreamResult {
   aborted: boolean
   /** 连接断开且未收到 done（按中断处理） */
   interrupted: boolean
+}
+
+/**
+ * 分页加载更早的聊天历史（README「7. 分页加载历史」）。
+ * 请求方法 POST，start_num 走查询参数（不是请求体）；响应按 id 降序、每页最多 6 条。
+ * 返回 ApiResult（不 throw）：失败时由调用方按状态码弹窗，401 时清理登录态。
+ */
+export function loadChatHistory(startNum: number) {
+  return request<ServerHistoryItem[]>({
+    url: LOAD_ENDPOINT,
+    method: 'POST',
+    params: { start_num: startNum },
+    baseURL: env.chatBase,
+  })
 }
 
 function resolveUrl(): string {

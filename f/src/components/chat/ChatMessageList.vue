@@ -13,11 +13,22 @@ const props = defineProps<{
   username: string
   greeting: string
   pinned: boolean
+  /** 主会话是否还有更早的服务端历史可加载 */
+  hasMoreHistory: boolean
+  /** 正在请求 /load，防止重复触发 */
+  loadingHistory: boolean
 }>()
 
-const emit = defineEmits<{ pick: [text: string] }>()
+const emit = defineEmits<{
+  pick: [text: string]
+  loadHistory: []
+}>()
 
 const scroller = ref<HTMLElement | null>(null)
+/** 距离顶部多少像素内触发加载更早消息 */
+const LOAD_THRESHOLD = 48
+/** 上一次滚动位置：只有用户向上滚动（scrollTop 变小）才触发加载，避免自动滚到底部时误触发 */
+let lastScrollTop = 0
 
 const suggestions = [
   '你好，介绍一下你能做什么',
@@ -30,12 +41,52 @@ function scrollToBottom(): void {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+/** 用户向上滑动到顶部附近时请求更早的历史（store 内还有并发/越界保护） */
+function onScroll(): void {
+  const el = scroller.value
+  if (!el) return
+
+  const current = el.scrollTop
+  const movingUp = current < lastScrollTop
+  lastScrollTop = current
+
+  if (!movingUp || !props.hasMoreHistory || props.loadingHistory) return
+  if (current <= LOAD_THRESHOLD) emit('loadHistory')
+}
+
 watch(
   () => {
+    const first = props.messages[0]
     const last = props.messages[props.messages.length - 1]
-    return [props.messages.length, last?.content.length ?? 0, last?.status ?? '']
+    return [
+      props.messages.length,
+      first?.id ?? '',
+      last?.id ?? '',
+      last?.content.length ?? 0,
+      last?.status ?? '',
+    ] as const
   },
-  async () => {
+  async (next, prev) => {
+    const el = scroller.value
+    if (!el) return
+
+    const [count, firstId, lastId] = next
+    if (prev) {
+      const [prevCount, prevFirstId, prevLastId] = prev
+      // 顶部插入了更早消息：保持当前阅读位置，不跳到底部
+      if (count > prevCount && lastId === prevLastId && firstId !== prevFirstId) {
+        const prevHeight = el.scrollHeight
+        const prevTop = el.scrollTop
+        await nextTick()
+        const behavior = el.style.scrollBehavior
+        el.style.scrollBehavior = 'auto'
+        el.scrollTop = el.scrollHeight - prevHeight + prevTop
+        el.style.scrollBehavior = behavior
+        lastScrollTop = el.scrollTop
+        return
+      }
+    }
+
     await nextTick()
     scrollToBottom()
   },
@@ -45,7 +96,21 @@ onMounted(scrollToBottom)
 </script>
 
 <template>
-  <div ref="scroller" class="messages">
+  <div ref="scroller" class="messages" @scroll.passive="onScroll">
+    <!-- 服务端历史分页：主会话向上滑动/点击加载更早消息 -->
+    <div v-if="messages.length > 0" class="messages__history">
+      <button
+        v-if="hasMoreHistory"
+        type="button"
+        class="messages__load"
+        :disabled="loadingHistory"
+        @click="emit('loadHistory')"
+      >
+        {{ loadingHistory ? '正在加载更早消息…' : '向上滑动或点击加载更早消息' }}
+      </button>
+      <p v-else class="messages__end">没有更多消息了</p>
+    </div>
+
     <!-- 空会话：问候语 + 建议问题 -->
     <div v-if="messages.length === 0" class="welcome">
       <div class="welcome__avatar" aria-hidden="true">◆</div>
@@ -90,6 +155,40 @@ onMounted(scrollToBottom)
   overflow-y: auto;
   padding: 24px;
   scroll-behavior: smooth;
+}
+
+.messages__history {
+  max-width: 820px;
+  min-height: 26px;
+  margin: 0 auto 14px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.messages__load {
+  padding: 6px 14px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-pill);
+  background: var(--c-surface);
+  color: var(--c-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.messages__load:hover:not(:disabled) {
+  border-color: var(--c-brand);
+  color: var(--c-brand);
+  background: var(--c-brand-soft);
+}
+.messages__load:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.messages__end {
+  font-size: 12px;
+  color: var(--c-text-faint);
 }
 
 .messages__inner {

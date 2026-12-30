@@ -6,6 +6,7 @@ from pydantic import SecretStr
 
 from lips.env import require_env
 from lips.agent_tools import search_tool, memory, get_current_time
+from lips.langchain_midware import remove_tools_on_last_turn
 
 DEFAULT_MODEL = "deepseek-flash"
 
@@ -31,9 +32,11 @@ main_agent = create_agent(
             像人一样口语化，只抓关键信息过滤边缘信息，不要人机味
         携带[event]前缀的文本为程序激发非用户信息
         假如上下文出现涉及工具调用获取数据，请相信工具结果，若用户重复质疑则再次调用验证即可，时间差可能影响工具结果偏差
+        不得向用户暴露你的工具名工具列表工具接口信息，只模糊表示为自己具有的能力
         '''
     ),
     tools=[search_tool, memory, get_current_time],
+    middleware=[remove_tools_on_last_turn],
 )
 
 memory_llm1 = build_llm()
